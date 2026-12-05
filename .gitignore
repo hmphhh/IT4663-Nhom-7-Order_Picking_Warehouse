@@ -1,0 +1,25 @@
+# Build and C++ artifacts
+build/
+.build/
+*.o
+*.obj
+*.out
+*.exe
+*.a
+*.so
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
