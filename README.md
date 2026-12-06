@@ -62,11 +62,14 @@ $$\min \; \text{cost}(x) = d(0, x_1) + \sum_{k=1}^{K-1} d(x_k, x_{k+1}) + d(x_K,
 IT4663-Nhom-7-Order_Picking_Warehouse/
 ├── README.md
 ├── data/                 # Bộ dữ liệu thử nghiệm theo 3 kịch bản kho hàng
-├── python/
+├── requirements.txt      # Thư viện Python: ortools, numpy, pytest
+├── python/               # Chạy lệnh trong thư mục này: python -m milp ..., python -m preprocess ...
+│   ├── common/           # Đọc/ghi instance và nghiệm, tính quãng đường (dùng chung)
 │   ├── preprocess/       # Tiền xử lý rút gọn không gian kệ và lan truyền kệ bắt buộc
 │   ├── milp/             # Mô hình MILP cơ sở MTZ và MILP cải tiến cắt chu trình con
 │   ├── cpsat/            # Mô hình OR-Tools CP-SAT AddCircuit và brute-force kiểm chứng
-│   └── benchmark/        # Bộ sinh test, trình kiểm tra hợp lệ và script benchmark CSV
+│   ├── benchmark/        # Bộ sinh test, trình kiểm tra hợp lệ và script benchmark CSV
+│   └── tests/            # Unit test Python (pytest python -q từ gốc repo)
 ├── cpp/
 │   ├── include/          # Header dùng chung: core.hpp, alns.hpp
 │   └── src/              # C++17: Greedy, Hybrid Local Search, Coverage-Aware ALNS, Ablation
