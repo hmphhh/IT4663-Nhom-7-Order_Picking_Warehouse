@@ -38,8 +38,8 @@ $$\min \; \text{cost}(x) = d(0, x_1) + \sum_{k=1}^{K-1} d(x_k, x_{k+1}) + d(x_K,
 
 ### 2.1. Tiền xử lý và Phương pháp Chính xác
 
-1. **Tiền xử lý rút gọn không gian:** Cắt trần $Q'[i][j] = \min(Q[i][j], q[i])$, loại bỏ các kệ không chứa sản phẩm có nhu cầu dương và lan truyền kệ bắt buộc đến điểm bất động.
-2. **MILP cơ sở và cải tiến:** Cài đặt bằng Python OR-Tools SCIP/HiGHS; so sánh khử chu trình con MTZ cơ sở với mô hình cải tiến bỏ biến $t_j$ và thêm vòng cắt chu trình con tổng quát.
+1. **Tiền xử lý rút gọn không gian:** Cắt trần $Q'[i][j] = \min(Q[i][j], q[i])$, cố định kệ bắt buộc (điều kiện này luôn hội tụ sau 1 vòng) và chỉ loại kệ vô dụng khi kệ đó không phải đường tắt, nên vẫn chính xác khi $d$ không thỏa bất đẳng thức tam giác.
+2. **MILP cơ sở và cải tiến:** Cài đặt bằng Python OR-Tools SCIP/HiGHS; so sánh MTZ cơ sở với mô hình cải tiến (tiền xử lý, bỏ biến $t_j$, mặt phẳng cắt GSEC ở nút gốc và vòng cắt chu trình con lặp) và biến thể giữ MTZ. Chi tiết: `python/milp/README.md`.
 3. **CP-SAT:** Cài đặt bằng OR-Tools CP-SAT với ràng buộc toàn cục `AddCircuit`, gắn cung tự lặp cho kệ không thăm và truyền nghiệm khởi tạo qua `AddHint`.
 
 ### 2.2. Heuristic và Hybrid Local Search

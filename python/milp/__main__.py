@@ -115,7 +115,11 @@ def cmd_bench(a) -> int:
     for path in a.instances:
         inst = read_instance(path)
         for method in a.methods.split(","):
-            res = _run(inst, method, a.solver, a.time_limit, False)
+            try:
+                res = _run(inst, method, a.solver, a.time_limit, False)
+            except Exception as exc:  # 1 lần chạy lỗi không được làm dừng cả benchmark dài
+                print(f"{Path(path).stem}: [{method}] LỖI: {exc!r}", file=sys.stderr)
+                res = SolveResult(f"milp_{method}", "ERROR", [], None, None, None, 0.0)
             print(f"{Path(path).stem}: {_summary(res)}", file=sys.stderr)
             rows.append(_csv_row(path, inst, res, a.scenario, a.solver, a.time_limit))
             if a.csv:

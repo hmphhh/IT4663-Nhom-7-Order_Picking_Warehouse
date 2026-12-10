@@ -33,7 +33,7 @@ from typing import Dict, List, Sequence, Set, Tuple
 from ortools.graph.python import max_flow
 from ortools.linear_solver import pywraplp
 
-from .result import EPS, STATUS_NAME, SolveResult, Timer, make_solver, split_cycles, successors
+from .result import EPS, SolveResult, Timer, make_solver, split_cycles, successors
 from common.instance import Instance, route_cost
 from preprocess.reduce import PreprocessResult, preprocess, reduced_instance
 from .warmstart import build_route, greedy_route

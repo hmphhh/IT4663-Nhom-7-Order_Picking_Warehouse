@@ -54,6 +54,7 @@ python -m milp bench ../data/*.txt --methods base,improved,improved_mtz \
   - `FEASIBLE`: có nghiệm nhưng hết giờ trước khi chứng minh tối ưu.
   - `NO_SOLUTION`: hết giờ mà chưa có nghiệm.
   - `INFEASIBLE`: instance vô nghiệm.
+  - `ERROR`: lần chạy bị lỗi (chỉ có trong `bench`; lỗi in ra stderr, benchmark vẫn chạy tiếp).
 - `gap_pct` = (obj − lower_bound) / obj × 100.
 - Bộ giải Exact là tất định nên cột `seed` để trống.
 
