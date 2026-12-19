@@ -83,6 +83,7 @@ void destroy_worst_detour(const Instance& inst,
                           double p_exp,
                           mt19937_64& rng) {
   uniform_real_distribution<double> u01(0.0, 1.0);
+  const double safe_p = max(1e-6, p_exp);
   for (int step = 0; step < count; ++step) {
     vector<pair<long long, int>> cands;
     cands.reserve(sol.tour.size());
@@ -98,7 +99,7 @@ void destroy_worst_detour(const Instance& inst,
     sort(cands.begin(), cands.end(), [](const auto& a, const auto& b) {
       return a.first > b.first;
     });
-    double scaled = pow(u01(rng), p_exp) * static_cast<double>(cands.size());
+    double scaled = pow(u01(rng), safe_p) * static_cast<double>(cands.size());
     int idx = min(static_cast<int>(floor(scaled)),
                   static_cast<int>(cands.size()) - 1);
     int pos = cands[idx].second;
@@ -160,16 +161,93 @@ pair<int, long long> cheapest_position(const Instance& inst,
   return {best_pos, best_delta};
 }
 
+void cap_candidates(const Instance& inst,
+                    const Solution& sol,
+                    vector<pair<double, int>>& pool,
+                    int max_candidates) {
+  const int n = static_cast<int>(pool.size());
+  if (max_candidates <= 0 || n <= max_candidates) {
+    return;
+  }
+
+  // Sample up to 4 anchors: depot {0} + up to 3 evenly spaced tour vertices.
+  array<int, 4> anchors{};
+  int num_anchors = 0;
+  anchors[num_anchors++] = 0;
+  const int k = static_cast<int>(sol.tour.size());
+  if (k <= 3) {
+    for (int i = 0; i < k; ++i) {
+      anchors[num_anchors++] = sol.tour[i];
+    }
+  } else {
+    anchors[num_anchors++] = sol.tour[0];
+    anchors[num_anchors++] = sol.tour[k / 2];
+    anchors[num_anchors++] = sol.tour[k - 1];
+  }
+
+  vector<long long> prox(n, 0);
+  vector<int> by_wcov(n);
+  vector<int> by_prox(n);
+  for (int idx = 0; idx < n; ++idx) {
+    const int j = pool[idx].second;
+    long long best_d = numeric_limits<long long>::max();
+    for (int a = 0; a < num_anchors; ++a) {
+      const int u = anchors[a];
+      best_d = min(best_d, inst.d[u][j] + inst.d[j][u]);
+    }
+    prox[idx] = best_d;
+    by_wcov[idx] = idx;
+    by_prox[idx] = idx;
+  }
+
+  auto wcov_cmp = [&pool](int a, int b) {
+    if (pool[a].first != pool[b].first) {
+      return pool[a].first > pool[b].first;
+    }
+    return pool[a].second < pool[b].second;
+  };
+  auto prox_cmp = [&pool, &prox](int a, int b) {
+    if (prox[a] != prox[b]) {
+      return prox[a] < prox[b];
+    }
+    return pool[a].second < pool[b].second;
+  };
+
+  nth_element(by_wcov.begin(), by_wcov.begin() + max_candidates, by_wcov.end(),
+              wcov_cmp);
+  nth_element(by_prox.begin(), by_prox.begin() + max_candidates, by_prox.end(),
+              prox_cmp);
+
+  vector<char> keep(n, 0);
+  for (int i = 0; i < max_candidates; ++i) {
+    keep[by_wcov[i]] = 1;
+    keep[by_prox[i]] = 1;
+  }
+
+  vector<pair<double, int>> kept;
+  kept.reserve(min(n, 2 * max_candidates));
+  for (int idx = 0; idx < n; ++idx) {
+    if (keep[idx]) {
+      kept.push_back(pool[idx]);
+    }
+  }
+  sort(kept.begin(), kept.end(), [](const auto& a, const auto& b) {
+    return a.second < b.second;
+  });
+  pool.swap(kept);
+}
+
 void repair_coverage_cheapest(const Instance& inst,
                               Solution& sol,
                               vector<char>& in_tour,
                               const vector<double>& supply,
+                              int max_candidates,
                               mt19937_64& rng) {
   uniform_real_distribution<double> noise_dist(0.98, 1.02);
+  vector<pair<double, int>> pool;
+  pool.reserve(inst.M);
   while (has_deficit(inst, sol)) {
-    int best_j = -1;
-    int best_pos = 0;
-    double best_score = numeric_limits<double>::infinity();
+    pool.clear();
     for (int j = 1; j <= inst.M; ++j) {
       if (in_tour[j]) {
         continue;
@@ -186,6 +264,16 @@ void repair_coverage_cheapest(const Instance& inst,
       if (wcov <= 0.0) {
         continue;
       }
+      pool.emplace_back(wcov, j);
+    }
+    if (pool.empty()) {
+      break;
+    }
+    cap_candidates(inst, sol, pool, max_candidates);
+    int best_j = -1;
+    int best_pos = 0;
+    double best_score = numeric_limits<double>::infinity();
+    for (const auto& [wcov, j] : pool) {
       auto [pos, delta] = cheapest_position(inst, sol, j);
       double cost_term = static_cast<double>(max(1LL, delta));
       double score = (cost_term / wcov) * noise_dist(rng);
@@ -207,6 +295,7 @@ void repair_bottleneck_first(const Instance& inst,
                              Solution& sol,
                              vector<char>& in_tour,
                              const vector<double>& supply,
+                             int max_candidates,
                              mt19937_64& rng) {
   uniform_real_distribution<double> noise_dist(0.98, 1.02);
   vector<long long> avail(inst.N + 1, 0);
@@ -217,6 +306,8 @@ void repair_bottleneck_first(const Instance& inst,
       }
     }
   }
+  vector<pair<double, int>> pool;
+  pool.reserve(inst.M);
   while (has_deficit(inst, sol)) {
     int bottleneck = -1;
     double worst_ratio = -1.0;
@@ -234,9 +325,7 @@ void repair_bottleneck_first(const Instance& inst,
     if (bottleneck == -1) {
       break;
     }
-    int best_j = -1;
-    int best_pos = 0;
-    double best_score = numeric_limits<double>::infinity();
+    pool.clear();
     for (int j = 1; j <= inst.M; ++j) {
       if (in_tour[j] || inst.Q[bottleneck][j] <= 0) {
         continue;
@@ -254,6 +343,16 @@ void repair_bottleneck_first(const Instance& inst,
       if (wcov <= 0.0) {
         continue;
       }
+      pool.emplace_back(wcov, j);
+    }
+    if (pool.empty()) {
+      break;
+    }
+    cap_candidates(inst, sol, pool, max_candidates);
+    int best_j = -1;
+    int best_pos = 0;
+    double best_score = numeric_limits<double>::infinity();
+    for (const auto& [wcov, j] : pool) {
       auto [pos, delta] = cheapest_position(inst, sol, j);
       double cost_term = static_cast<double>(max(1LL, delta));
       double score = (cost_term / wcov) * noise_dist(rng);
@@ -326,9 +425,22 @@ AlnsResult solve_alns(const Instance& inst,
   ls_cfg.first_improvement = cfg.ls_first_improvement;
   ls_cfg.max_iterations = cfg.ls_max_iterations;
 
+  auto elapsed_now = [&]() {
+    auto dt = chrono::steady_clock::now() - t_start;
+    return chrono::duration<double>(dt).count();
+  };
+
   Solution current = joint_greedy(inst, mandatory);
   if (!current.is_feasible(inst)) {
     current = two_stage_greedy(inst, mandatory);
+  }
+  if (!current.is_feasible(inst)) {
+    AlnsResult result;
+    result.best = current;
+    result.initial_cost = current.cost;
+    result.iterations = 0;
+    result.elapsed_s = elapsed_now();
+    return result;
   }
   hybrid_local_search(inst, current, mandatory, ls_cfg);
 
@@ -336,11 +448,6 @@ AlnsResult solve_alns(const Instance& inst,
   AlnsResult result;
   result.best = best;
   result.initial_cost = best.cost;
-
-  auto elapsed_now = [&]() {
-    auto dt = chrono::steady_clock::now() - t_start;
-    return chrono::duration<double>(dt).count();
-  };
   result.log.push_back({elapsed_now(), 0, best.cost});
 
   array<double, 3> d_weights = {1.0, 1.0, 1.0};
@@ -351,22 +458,57 @@ AlnsResult solve_alns(const Instance& inst,
   array<double, 2> r_scores = {0.0, 0.0};
   array<int, 2> r_uses = {0, 0};
 
-  double init_c = static_cast<double>(max(1LL, current.cost));
-  double temp = max(1.0, cfg.init_temp_ratio * init_c / log(2.0));
+  double scale_c = max(1.0, static_cast<double>(current.cost));
+  double T0 = max(1e-6, cfg.init_temp_ratio * scale_c);
+  double Tmin = min(T0, max(1e-6, cfg.min_temp_ratio * scale_c));
   uniform_real_distribution<double> u01(0.0, 1.0);
 
+  const bool iter_only = (cfg.max_iterations > 0 && cfg.time_limit_s <= 0.0);
+  const bool both_limits = (cfg.max_iterations > 0 && cfg.time_limit_s > 0.0);
+
   int iter = 0;
-  while (elapsed_now() < cfg.time_limit_s) {
+  while (true) {
+    if (iter_only) {
+      if (iter >= cfg.max_iterations) {
+        break;
+      }
+    } else if (both_limits) {
+      if (iter >= cfg.max_iterations || elapsed_now() >= cfg.time_limit_s) {
+        break;
+      }
+    } else {
+      if (elapsed_now() >= cfg.time_limit_s) {
+        break;
+      }
+    }
+
     int removable = count_removable(current, is_mandatory);
     if (removable == 0) {
       break;
     }
+
+    double progress = 1.0;
+    if (iter_only) {
+      progress =
+          static_cast<double>(iter) / static_cast<double>(cfg.max_iterations);
+    } else if (both_limits) {
+      progress = max(elapsed_now() / cfg.time_limit_s,
+                     static_cast<double>(iter) /
+                         static_cast<double>(cfg.max_iterations));
+    } else {
+      progress = (cfg.time_limit_s > 0.0) ? (elapsed_now() / cfg.time_limit_s)
+                                          : 1.0;
+    }
+    progress = min(1.0, max(0.0, progress));
+    double temp = max(1e-9, T0 * pow(Tmin / T0, progress));
+
     ++iter;
 
-    int min_q =
-        max(1, static_cast<int>(floor(cfg.min_destroy_frac * removable)));
-    int max_q =
-        max(min_q, static_cast<int>(ceil(cfg.max_destroy_frac * removable)));
+    const double min_frac = min(1.0, max(0.0, cfg.min_destroy_frac));
+    const double max_frac = min(1.0, max(0.0, cfg.max_destroy_frac));
+    int min_q = max(1, static_cast<int>(floor(min_frac * removable)));
+    min_q = min(min_q, removable);
+    int max_q = max(min_q, static_cast<int>(ceil(max_frac * removable)));
     max_q = min(max_q, removable);
     uniform_int_distribution<int> q_dist(min_q, max_q);
     int q_rem = q_dist(rng);
@@ -389,9 +531,11 @@ AlnsResult solve_alns(const Instance& inst,
     }
 
     if (r_op == 0) {
-      repair_coverage_cheapest(inst, cand, in_tour, supply, rng);
+      repair_coverage_cheapest(
+          inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
     } else {
-      repair_bottleneck_first(inst, cand, in_tour, supply, rng);
+      repair_bottleneck_first(
+          inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
     }
 
     if (cand.is_feasible(inst)) {
@@ -416,8 +560,6 @@ AlnsResult solve_alns(const Instance& inst,
         }
       }
     }
-
-    temp = max(1e-6, temp * cfg.cooling_rate);
 
     if (cfg.segment_size > 0 && iter % cfg.segment_size == 0) {
       update_weights(

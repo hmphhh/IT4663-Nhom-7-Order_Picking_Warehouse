@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <random>
@@ -100,13 +101,13 @@ void test_official_sample() {
   PreprocessResult prep = preprocess(orig);
   assert(prep.feasible);
   AlnsConfig cfg;
-  cfg.time_limit_s = 0.2;
+  cfg.time_limit_s = 0.3;
   cfg.seed = 42;
   AlnsResult res = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
   Solution mapped = map_solution_to_original(res.best, prep, orig);
   VerificationResult vr = verify_solution(orig, mapped);
   assert(vr.valid);
-  assert(mapped.cost <= 44);
+  assert(mapped.cost == 42);
   assert(!res.log.empty());
   assert(res.log.back().best_cost == res.best.cost);
   for (size_t i = 1; i < res.log.size(); ++i) {
@@ -133,14 +134,15 @@ void test_ablation_modes_and_log() {
   Instance orig = make_random_instance(20, 60, 12345);
   PreprocessResult prep = preprocess(orig);
   AlnsConfig cfg_a;
-  cfg_a.time_limit_s = 0.15;
+  cfg_a.time_limit_s = 0.0;
+  cfg_a.max_iterations = 20;
   cfg_a.seed = 99;
   cfg_a.enable_shelf_moves = true;
   AlnsResult r1 = solve_alns(prep.reduced, cfg_a, prep.mandatory_reduced);
   Solution m1 = map_solution_to_original(r1.best, prep, orig);
   assert(verify_solution(orig, m1).valid);
   assert(r1.best.cost <= r1.initial_cost);
-  assert(r1.iterations > 0);
+  assert(r1.iterations == 20);
 
   AlnsConfig cfg_b = cfg_a;
   cfg_b.enable_shelf_moves = false;
@@ -151,12 +153,16 @@ void test_ablation_modes_and_log() {
   AlnsResult r3 = solve_alns(orig, cfg_a);
   assert(verify_solution(orig, r3.best).valid);
 
-  const string log_path = "/tmp/alns_test_conv.csv";
-  write_convergence_csv(log_path, r1.log);
-  ifstream f(log_path);
-  string header;
-  getline(f, header);
-  assert(header == "time_s,iteration,best_cost");
+  const filesystem::path log_path =
+      filesystem::temp_directory_path() / "alns_test_conv.csv";
+  write_convergence_csv(log_path.string(), r1.log);
+  {
+    ifstream f(log_path);
+    string header;
+    getline(f, header);
+    assert(header == "time_s,iteration,best_cost");
+  }
+  filesystem::remove(log_path);
 }
 
 void test_large_instance_runtime() {
@@ -171,6 +177,138 @@ void test_large_instance_runtime() {
   assert(res.best.cost <= res.initial_cost);
 }
 
+void test_deterministic_seed_reproducibility() {
+  Instance orig = make_random_instance(20, 60, 777);
+  PreprocessResult prep = preprocess(orig);
+  assert(prep.feasible);
+
+  AlnsConfig cfg;
+  cfg.time_limit_s = 0.0;
+  cfg.max_iterations = 150;
+  cfg.seed = 2026;
+
+  AlnsResult r1 = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+  AlnsResult r2 = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+
+  assert(r1.iterations == 150);
+  assert(r1.iterations == r2.iterations);
+  assert(r1.best.cost == r2.best.cost);
+  assert(r1.best.tour == r2.best.tour);
+
+  Solution m1 = map_solution_to_original(r1.best, prep, orig);
+  assert(verify_solution(orig, m1).valid);
+}
+
+void test_asymmetric_non_triangle_instance() {
+  Instance orig;
+  orig.N = 2;
+  orig.M = 4;
+  // Shelf 4 has Q[*][4] = 0 (useless) but acts as strict shortcut:
+  // d[1][4] + d[4][2] = 2 + 2 = 4 < d[1][2] = 50.
+  // Asymmetric: d[u][v] != d[v][u].
+  orig.Q = {
+      {},
+      {0, 5, 0, 1, 0},
+      {0, 0, 5, 1, 0},
+  };
+  orig.d = {
+      {0, 10, 40, 35, 30},
+      {30, 0, 50, 25, 2},
+      {12, 20, 0, 30, 25},
+      {28, 15, 22, 0, 18},
+      {25, 15, 2, 20, 0},
+  };
+  orig.q = {0, 5, 5};
+  orig.detect_symmetry();
+  assert(!orig.is_symmetric);
+
+  PreprocessResult prep = preprocess(orig);
+  assert(prep.feasible);
+  assert(prep.orig_to_reduced[4] > 0);
+
+  AlnsConfig cfg;
+  cfg.time_limit_s = 0.2;
+  cfg.seed = 42;
+  AlnsResult res = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+  Solution mapped = map_solution_to_original(res.best, prep, orig);
+  VerificationResult vr = verify_solution(orig, mapped);
+  assert(vr.valid);
+  assert(mapped.cost == mapped.recompute_cost(orig));
+}
+
+void test_infeasible_instance() {
+  Instance orig;
+  orig.N = 2;
+  orig.M = 3;
+  orig.Q = {
+      {},
+      {0, 1, 2, 1},  // total supply = 4 < q[1] = 10
+      {0, 5, 5, 5},
+  };
+  orig.d = {
+      {0, 5, 6, 7},
+      {5, 0, 4, 3},
+      {6, 4, 0, 5},
+      {7, 3, 5, 0},
+  };
+  orig.q = {0, 10, 3};
+  orig.detect_symmetry();
+
+  PreprocessResult prep = preprocess(orig);
+  assert(!prep.feasible);
+
+  AlnsConfig cfg;
+  cfg.time_limit_s = 0.1;
+  cfg.seed = 42;
+  AlnsResult res = solve_alns(orig, cfg);
+  assert(!res.best.is_feasible(orig));
+  assert(res.iterations == 0);
+}
+
+void test_repair_candidate_cap_and_m1000_throughput() {
+  {
+    Instance orig = make_random_instance(25, 100, 314);
+    PreprocessResult prep = preprocess(orig);
+    assert(prep.feasible);
+    AlnsConfig cfg;
+    cfg.max_repair_candidates = 16;
+    cfg.time_limit_s = 0.0;
+    cfg.max_iterations = 40;
+    cfg.seed = 314;
+    AlnsResult res = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+    Solution mapped = map_solution_to_original(res.best, prep, orig);
+    assert(verify_solution(orig, mapped).valid);
+    assert(res.best.cost <= res.initial_cost);
+    assert(res.iterations == 40);
+  }
+
+  {
+    Instance orig = make_random_instance(50, 1000, 1000);
+    PreprocessResult prep = preprocess(orig);
+    assert(prep.feasible);
+
+    AlnsConfig cfg_all;
+    cfg_all.time_limit_s = 0.5;
+    cfg_all.seed = 1000;
+    cfg_all.max_repair_candidates = 0;
+    AlnsResult r_all = solve_alns(prep.reduced, cfg_all, prep.mandatory_reduced);
+    Solution m_all = map_solution_to_original(r_all.best, prep, orig);
+    assert(verify_solution(orig, m_all).valid);
+    assert(r_all.best.cost <= r_all.initial_cost);
+
+    AlnsConfig cfg_cap = cfg_all;
+    cfg_cap.max_repair_candidates = 32;
+    AlnsResult r_cap = solve_alns(prep.reduced, cfg_cap, prep.mandatory_reduced);
+    Solution m_cap = map_solution_to_original(r_cap.best, prep, orig);
+    assert(verify_solution(orig, m_cap).valid);
+    assert(r_cap.best.cost <= r_cap.initial_cost);
+
+    cout << "M=1000 iters (all vs cap=32): " << r_all.iterations << " (cost "
+         << r_all.best.cost << ") vs " << r_cap.iterations << " (cost "
+         << r_cap.best.cost << ")\n";
+  }
+}
+
 }
 
 int main() {
@@ -178,6 +316,10 @@ int main() {
   test_single_shelf_k1();
   test_ablation_modes_and_log();
   test_large_instance_runtime();
+  test_deterministic_seed_reproducibility();
+  test_asymmetric_non_triangle_instance();
+  test_infeasible_instance();
+  test_repair_candidate_cap_and_m1000_throughput();
   cout << "All ALNS tests passed\n";
   return 0;
 }

@@ -6,12 +6,12 @@
 
 #include "core.hpp"
 
-using namespace std;
-
 namespace warehouse {
 
 struct AlnsConfig {
   double time_limit_s = 5.0;
+  // > 0 with time_limit_s <= 0.0 runs deterministic iteration-bounded mode
+  int max_iterations = 0;
   uint64_t seed = 42;
   bool enable_shelf_moves = true;
   bool ls_first_improvement = true;
@@ -25,8 +25,13 @@ struct AlnsConfig {
   double min_destroy_frac = 0.10;
   double max_destroy_frac = 0.35;
   double worst_detour_p = 3.0;
+  // Exponential SA schedule: T0 = init_temp_ratio * c0, Tmin = min_temp_ratio * c0,
+  // T(r) = T0 * (Tmin / T0)^r (replaces per-iteration cooling_rate).
   double init_temp_ratio = 0.05;
-  double cooling_rate = 0.995;
+  double min_temp_ratio = 0.001;
+  // 0 = all unused shelves; > 0 keeps the union of top-C shelves by wcov
+  // and top-C nearest shelves to the current tour/depot.
+  int max_repair_candidates = 0;
 };
 
 struct ConvergencePoint {
@@ -40,14 +45,14 @@ struct AlnsResult {
   long long initial_cost = 0;
   int iterations = 0;
   double elapsed_s = 0.0;
-  vector<ConvergencePoint> log;
+  std::vector<ConvergencePoint> log;
 };
 
 AlnsResult solve_alns(const Instance& inst,
                       const AlnsConfig& cfg,
-                      const vector<int>& mandatory = {});
+                      const std::vector<int>& mandatory = {});
 
-void write_convergence_csv(const string& path,
-                           const vector<ConvergencePoint>& log);
+void write_convergence_csv(const std::string& path,
+                           const std::vector<ConvergencePoint>& log);
 
-}
+}  // namespace warehouse
