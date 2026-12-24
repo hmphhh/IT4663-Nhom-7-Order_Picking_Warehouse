@@ -27,6 +27,7 @@ void print_usage(ostream& os, const char* prog) {
      << "  --min-destroy <f>                 --max-destroy <f>\n"
      << "  --segment-size <i>                --reaction-factor <f>\n"
      << "  --worst-detour-p <f>              --max-repair-candidates <i>\n"
+     << "  --ls-max-iters <i> (10000)\n"
      << "  --csv <path>  --instance <name>   --scenario <name>     --config <name>\n";
 }
 
@@ -290,6 +291,10 @@ int main(int argc, char* argv[]) {
       }
     } else if (a == "--max-repair-candidates") {
       if (!check_i(i, cfg.max_repair_candidates)) {
+        return 1;
+      }
+    } else if (a == "--ls-max-iters") {
+      if (!check_i(i, cfg.ls_max_iterations)) {
         return 1;
       }
     } else if (a == "--help" || a == "-h") {

@@ -8,11 +8,11 @@ Hướng dẫn biên dịch, chạy kiểm thử và thực nghiệm cho **Part 
 |---|---|
 | `make -C cpp test-alns-mock` | Biên dịch và chạy C++ unit tests (`cpp/build/alns_test_mock`) với stub tạm. |
 | `make -C cpp alns-cli-mock` | Biên dịch CLI (`cpp/build/alns_cli_mock`) với stub tạm. |
-| `make -C cpp test-alns` | Biên dịch và chạy C++ unit tests liên kết `cpp/src/core.cpp` (Part C). |
-| `make -C cpp alns-cli` | Biên dịch CLI (`cpp/build/alns_cli`) liên kết `cpp/src/core.cpp` (Part C). |
+| `make -C cpp test-alns` | Biên dịch và chạy C++ unit tests liên kết các file core của Part C (`CORE_SRCS`: `cpp/src/core.cpp`, `cpp/src/preprocess.cpp`, `cpp/src/greedy.cpp`, `cpp/src/local_search.cpp`). |
+| `make -C cpp alns-cli` | Biên dịch CLI (`cpp/build/alns_cli`) liên kết các file core của Part C (`CORE_SRCS`: `cpp/src/core.cpp`, `cpp/src/preprocess.cpp`, `cpp/src/greedy.cpp`, `cpp/src/local_search.cpp`). |
 | `make -C cpp clean` | Xóa thư mục `cpp/build/`. |
 
-> **Lưu ý:** `cpp/tests/mock_core.cpp` chỉ là stub tạm để phát triển và kiểm thử độc lập Part D cho đến khi `cpp/src/core.cpp` (Part C) được merge vào nhánh chính.
+> **Lưu ý:** `cpp/tests/mock_core.cpp` chỉ là stub tạm để phát triển và kiểm thử độc lập Part D cho đến khi 4 file core của Part C (`cpp/src/core.cpp`, `cpp/src/preprocess.cpp`, `cpp/src/greedy.cpp`, `cpp/src/local_search.cpp`) được merge vào nhánh chính. (`CORE_SRCS` tương thích cả bố cục 1 file và 4 file.)
 
 ## 2. Các cờ chính của `alns_cli`
 
@@ -29,6 +29,7 @@ Hướng dẫn biên dịch, chạy kiểm thử và thực nghiệm cho **Part 
 | `--no-shelf-moves` | tắt | Tắt Drop-Redundant & 1-for-1 Shelf Swap (ablation). |
 | `--no-preprocess` | tắt | Bỏ qua bước tiền xử lý (ablation; vẫn kiểm tra `sum_j Q[i][j] >= q[i]`). |
 | `--max-repair-candidates <i>` | `0` | `0`: xét mọi kệ; `> 0`: giữ hợp của top-C theo `wcov` và top-C kệ gần tour/depot nhất. |
+| `--ls-max-iters <i>` | `10000` | Giới hạn số vòng lặp của `hybrid_local_search` mỗi lần gọi (hữu ích để giảm chi phí trên instance lớn `M = 1000`). |
 | `--csv <path>` | — | Append kết quả vào CSV chuẩn 12 cột (tự quote RFC-4180). |
 | `--log <csv>` | — | Xuất log hội tụ (`time_s,iteration,best_cost`). |
 

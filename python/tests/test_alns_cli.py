@@ -107,7 +107,7 @@ def test_determinism_and_invalid_flags(tmp_path: Path) -> None:
     cmd = [str(ALNS_BIN), str(inst), "--max-iters", "50", "--time", "0", "--seed", "123",
            "--init-temp-ratio", "0.1", "--min-temp-ratio", "0.001", "--max-repair-candidates", "4",
            "--min-destroy", "0.15", "--max-destroy", "0.30", "--segment-size", "25",
-           "--reaction-factor", "0.25", "--worst-detour-p", "2.5"]
+           "--reaction-factor", "0.25", "--worst-detour-p", "2.5", "--ls-max-iters", "5"]
     r1 = subprocess.run(cmd, capture_output=True, text=True, check=False)
     r2 = subprocess.run(cmd, capture_output=True, text=True, check=False)
     assert r1.returncode == 0 and r2.returncode == 0 and r1.stdout == r2.stdout
@@ -125,7 +125,8 @@ def test_determinism_and_invalid_flags(tmp_path: Path) -> None:
     assert p_zero.returncode == 1 and p_zero.stderr.strip()
 
     for bad in (["--bogus"], ["--init-temp-ratio", "0"], ["--min-destroy", "0.5", "--max-destroy", "0.2"],
-                ["--reaction-factor", "1.1"], ["--worst-detour-p", "0"], ["--seed", "-1"], ["--seed", ""], ["--seed", "42 "]):
+                ["--reaction-factor", "1.1"], ["--worst-detour-p", "0"], ["--seed", "-1"], ["--seed", ""], ["--seed", "42 "],
+                ["--ls-max-iters", "-1"], ["--ls-max-iters", "abc"]):
         p = subprocess.run([str(ALNS_BIN), str(inst), *bad], capture_output=True, text=True, check=False)
         assert p.returncode == 1 and p.stderr.strip(), f"Expected rc=1 for {bad}"
 

@@ -1,6 +1,7 @@
 CXX := g++
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Iinclude
 BUILD_DIR := build
+CORE_SRCS := src/core.cpp $(wildcard src/preprocess.cpp src/greedy.cpp src/local_search.cpp)
 
 .PHONY: all alns-cli-mock test-alns-mock alns-cli test-alns clean
 
@@ -20,11 +21,11 @@ alns-cli-mock: $(BUILD_DIR)/alns_cli_mock
 test-alns-mock: $(BUILD_DIR)/alns_test_mock
 	./$(BUILD_DIR)/alns_test_mock
 
-$(BUILD_DIR)/alns_cli: src/alns.cpp src/alns_cli.cpp src/core.cpp include/core.hpp include/alns.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) src/alns.cpp src/alns_cli.cpp src/core.cpp -o $@
+$(BUILD_DIR)/alns_cli: src/alns.cpp src/alns_cli.cpp $(CORE_SRCS) include/core.hpp include/alns.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) src/alns.cpp src/alns_cli.cpp $(CORE_SRCS) -o $@
 
-$(BUILD_DIR)/alns_test: src/alns.cpp tests/alns_test.cpp src/core.cpp include/core.hpp include/alns.hpp | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) src/alns.cpp tests/alns_test.cpp src/core.cpp -o $@
+$(BUILD_DIR)/alns_test: src/alns.cpp tests/alns_test.cpp $(CORE_SRCS) include/core.hpp include/alns.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) src/alns.cpp tests/alns_test.cpp $(CORE_SRCS) -o $@
 
 alns-cli: $(BUILD_DIR)/alns_cli
 
