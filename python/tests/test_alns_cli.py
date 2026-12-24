@@ -143,3 +143,31 @@ def test_csv_quoting_instance_with_comma(tmp_path: Path) -> None:
         rows = list(csv.reader(fh))
     assert rows[0] == CSV_HEADER and len(rows) == 2 and len(rows[1]) == 12
     assert rows[1][0] == "inst,1"
+
+
+def test_zero_demand_instance_cli(tmp_path: Path) -> None:
+    _require_bin()
+    inst, csv_p = tmp_path / "zero_demand.txt", tmp_path / "zero.csv"
+    inst.write_text(
+        "\n".join([
+            "2 3",
+            "2 1 3",
+            "1 4 2",
+            "0 10 3 8",
+            "10 0 5 5",
+            "3 5 0 5",
+            "8 5 5 0",
+            "0 0",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [str(ALNS_BIN), str(inst), "--max-iters", "10", "--seed", "42", "--csv", str(csv_p)],
+        capture_output=True, text=True, check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    shelves = _parse_solution(proc.stdout, m=3)
+    assert len(shelves) >= 1
+    hdr, rows = _read_csv(csv_p)
+    assert hdr == CSV_HEADER and len(rows) == 1
+    assert rows[0]["status"] == "FEASIBLE" and rows[0]["obj"] == "6"

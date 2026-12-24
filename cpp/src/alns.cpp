@@ -145,6 +145,43 @@ bool has_deficit(const Instance& inst, const Solution& sol) {
   return false;
 }
 
+bool all_demands_zero(const Instance& inst) {
+  for (int i = 1; i <= inst.N; ++i) {
+    if (inst.q[i] > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void ensure_non_empty_tour(const Instance& inst,
+                           Solution& sol,
+                           vector<char>& in_tour,
+                           mt19937_64& rng) {
+  if (!sol.tour.empty() || inst.M <= 0) {
+    return;
+  }
+  uniform_real_distribution<double> noise_dist(0.98, 1.02);
+  int best_j = -1;
+  double best_score = numeric_limits<double>::infinity();
+  long long best_delta = numeric_limits<long long>::max();
+  for (int j = 1; j <= inst.M; ++j) {
+    long long delta = insertDelta(inst, sol, j, 0);
+    double score = static_cast<double>(max(1LL, delta)) * noise_dist(rng);
+    if (score < best_score ||
+        (score == best_score &&
+         (delta < best_delta || (delta == best_delta && j < best_j)))) {
+      best_score = score;
+      best_delta = delta;
+      best_j = j;
+    }
+  }
+  if (best_j != -1) {
+    apply_insert(inst, sol, best_j, 0);
+    in_tour[best_j] = 1;
+  }
+}
+
 pair<int, long long> cheapest_position(const Instance& inst,
                                        const Solution& sol,
                                        int shelf) {
@@ -289,6 +326,7 @@ void repair_coverage_cheapest(const Instance& inst,
     apply_insert(inst, sol, best_j, best_pos);
     in_tour[best_j] = 1;
   }
+  ensure_non_empty_tour(inst, sol, in_tour, rng);
 }
 
 void repair_bottleneck_first(const Instance& inst,
@@ -371,6 +409,7 @@ void repair_bottleneck_first(const Instance& inst,
       avail[i] -= inst.Q[i][best_j];
     }
   }
+  ensure_non_empty_tour(inst, sol, in_tour, rng);
 }
 
 template <size_t K>
@@ -431,10 +470,22 @@ AlnsResult solve_alns(const Instance& inst,
   };
 
   Solution current = joint_greedy(inst, mandatory);
-  if (!current.is_feasible(inst)) {
+  if (current.tour.empty() || !current.is_feasible(inst)) {
     current = two_stage_greedy(inst, mandatory);
   }
-  if (!current.is_feasible(inst)) {
+  if (current.tour.empty() && inst.M > 0 && all_demands_zero(inst)) {
+    int best_j = 1;
+    long long best_delta = insertDelta(inst, current, 1, 0);
+    for (int j = 2; j <= inst.M; ++j) {
+      long long delta = insertDelta(inst, current, j, 0);
+      if (delta < best_delta) {
+        best_delta = delta;
+        best_j = j;
+      }
+    }
+    apply_insert(inst, current, best_j, 0);
+  }
+  if (current.tour.empty() || !current.is_feasible(inst)) {
     AlnsResult result;
     result.best = current;
     result.initial_cost = current.cost;
@@ -538,7 +589,7 @@ AlnsResult solve_alns(const Instance& inst,
           inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
     }
 
-    if (cand.is_feasible(inst)) {
+    if (!cand.tour.empty() && cand.is_feasible(inst)) {
       hybrid_local_search(inst, cand, mandatory, ls_cfg);
       long long delta = cand.cost - current.cost;
       if (cand.cost < best.cost) {

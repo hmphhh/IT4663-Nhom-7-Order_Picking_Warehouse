@@ -309,6 +309,54 @@ void test_repair_candidate_cap_and_m1000_throughput() {
   }
 }
 
+void test_zero_demand_instance() {
+  Instance orig;
+  orig.N = 2;
+  orig.M = 3;
+  orig.Q = {
+      {},
+      {0, 2, 1, 3},
+      {0, 1, 4, 2},
+  };
+  orig.d = {
+      {0, 10, 3, 8},
+      {10, 0, 5, 5},
+      {3, 5, 0, 5},
+      {8, 5, 5, 0},
+  };
+  orig.q = {0, 0, 0};
+  orig.detect_symmetry();
+
+  PreprocessResult prep = preprocess(orig);
+  assert(prep.feasible);
+
+  Solution s_ts = two_stage_greedy(orig);
+  assert(verify_solution(orig, s_ts).valid);
+  assert(s_ts.cost == 6);
+  Solution s_jg = joint_greedy(orig);
+  assert(verify_solution(orig, s_jg).valid);
+  assert(s_jg.cost == 6);
+
+  AlnsConfig cfg;
+  cfg.time_limit_s = 0.0;
+  cfg.max_iterations = 20;
+  cfg.seed = 42;
+  AlnsResult res = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+  Solution mapped = map_solution_to_original(res.best, prep, orig);
+  VerificationResult vr = verify_solution(orig, mapped);
+  assert(vr.valid);
+  assert(mapped.tour.size() >= 1);
+  assert(mapped.cost == 6);
+  assert(res.iterations == 20);
+  assert(!res.log.empty());
+  assert(res.log.back().best_cost == 6);
+
+  AlnsResult res2 = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+  assert(res2.iterations == res.iterations);
+  assert(res2.best.cost == res.best.cost);
+  assert(res2.best.tour == res.best.tour);
+}
+
 }
 
 int main() {
@@ -320,6 +368,7 @@ int main() {
   test_asymmetric_non_triangle_instance();
   test_infeasible_instance();
   test_repair_candidate_cap_and_m1000_throughput();
+  test_zero_demand_instance();
   cout << "All ALNS tests passed\n";
   return 0;
 }
