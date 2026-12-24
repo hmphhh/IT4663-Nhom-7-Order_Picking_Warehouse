@@ -164,8 +164,15 @@ Solution joint_greedy(const Instance& inst, const std::vector<int>& mandatory) {
     std::vector<long long> deficit(N + 1, 0);
     std::vector<double> weight(N + 1, 0.0);
 
+    auto has_unmet_demand = [&]() -> bool {
+        for (int i = 1; i <= N; ++i) {
+            if (sol.covered[i] < inst.q[i]) return true;
+        }
+        return false;
+    };
+
     // Main Joint Greedy loop
-    while (!sol.is_feasible(inst)) {
+    while (has_unmet_demand()) {
         for (int i = 1; i <= N; ++i) {
             deficit[i] = std::max<long long>(0, inst.q[i] - sol.covered[i]);
             if (deficit[i] > 0) {

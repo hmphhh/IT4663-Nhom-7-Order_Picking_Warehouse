@@ -32,6 +32,9 @@ void Solution::clear(int N) {
 }
 
 bool Solution::is_feasible(const Instance& inst) const {
+    if (inst.M > 0 && tour.empty()) {
+        return false;
+    }
     if (static_cast<int>(covered.size()) < inst.N + 1) {
         return false;
     }

@@ -176,8 +176,45 @@ bool run_relocate(const Instance& inst, Solution& sol, bool first_improvement) {
 }
 
 // ============================================================================
-// 1-for-1 Shelf Swap (with best insertion position, O(1) Delta per position)
+// 1-for-1 Shelf Swap (exact best insertion position via O(1) top-3 edge cache)
+// Removing tour[pos] invalidates only original edges `pos` and `pos + 1`, and
+// creates one bridge edge (u -> v). Caching the top-3 cheapest original-tour
+// insertion edges lazily per outside shelf lets every (pos, new_shelf) query
+// find the exact best insertion position in O(1) instead of O(k).
 // ============================================================================
+
+struct Top3InsertCache {
+    struct Entry {
+        long long delta = std::numeric_limits<long long>::max();
+        int edge = -1;  // insertion index in [0, k] of the original k-element tour
+    };
+
+    bool computed = false;
+    Entry top[3];
+
+    void compute(const Instance& inst, const std::vector<int>& tour, int shelf) {
+        const int k = static_cast<int>(tour.size());
+        top[0] = Entry{};
+        top[1] = Entry{};
+        top[2] = Entry{};
+        for (int e = 0; e <= k; ++e) {
+            const int u = (e == 0) ? 0 : tour[e - 1];
+            const int v = (e == k) ? 0 : tour[e];
+            const long long delta = inst.d[u][shelf] + inst.d[shelf][v] - inst.d[u][v];
+            if (delta < top[0].delta) {
+                top[2] = top[1];
+                top[1] = top[0];
+                top[0] = {delta, e};
+            } else if (delta < top[1].delta) {
+                top[2] = top[1];
+                top[1] = {delta, e};
+            } else if (delta < top[2].delta) {
+                top[2] = {delta, e};
+            }
+        }
+        computed = true;
+    }
+};
 
 bool run_shelf_swap(const Instance& inst,
                     Solution& sol,
@@ -201,11 +238,20 @@ bool run_shelf_swap(const Instance& inst,
     std::vector<std::pair<int, long long>> deficit_list;
     deficit_list.reserve(inst.N);
 
+    // Lazy cache of top-3 original-tour insertion edges per outside shelf
+    std::vector<Top3InsertCache> ins_cache;
+    if (k >= 2) {
+        ins_cache.resize(inst.M + 1);
+    }
+
     for (int pos = 0; pos < k; ++pos) {
         int old_shelf = sol.tour[pos];
         if (is_mandatory[old_shelf]) continue;
 
         long long rem_delta = removeDelta(inst, sol, pos);
+        const int u_bridge = (pos == 0) ? 0 : sol.tour[pos - 1];
+        const int v_bridge = (pos == k - 1) ? 0 : sol.tour[pos + 1];
+        const long long d_uv = inst.d[u_bridge][v_bridge];
 
         // Identify only products that become under-covered if old_shelf is removed
         deficit_list.clear();
@@ -229,7 +275,7 @@ bool run_shelf_swap(const Instance& inst,
             }
             if (!feasible_swap) continue;
 
-            // Find best insertion position for new_shelf in the (k-1)-element tour
+            // Find exact best insertion position in the (k-1)-element tour in O(1)
             int shelf_ins_pos = 0;
             long long shelf_ins_delta = std::numeric_limits<long long>::max();
 
@@ -237,21 +283,24 @@ bool run_shelf_swap(const Instance& inst,
                 shelf_ins_pos = 0;
                 shelf_ins_delta = inst.d[0][new_shelf] + inst.d[new_shelf][0];
             } else {
-                for (int ins_pos = 0; ins_pos <= k - 1; ++ins_pos) {
-                    const int u_new = (ins_pos == 0)
-                                          ? 0
-                                          : ((ins_pos - 1 < pos) ? sol.tour[ins_pos - 1]
-                                                                 : sol.tour[ins_pos]);
-                    const int v_new = (ins_pos == k - 1)
-                                          ? 0
-                                          : ((ins_pos < pos) ? sol.tour[ins_pos]
-                                                             : sol.tour[ins_pos + 1]);
-                    const long long ins_delta =
-                        inst.d[u_new][new_shelf] + inst.d[new_shelf][v_new] - inst.d[u_new][v_new];
-                    if (ins_delta < shelf_ins_delta) {
-                        shelf_ins_delta = ins_delta;
-                        shelf_ins_pos = ins_pos;
+                // Candidate 1: new bridge edge u_bridge -> v_bridge at index `pos`
+                shelf_ins_pos = pos;
+                shelf_ins_delta =
+                    inst.d[u_bridge][new_shelf] + inst.d[new_shelf][v_bridge] - d_uv;
+
+                // Candidate 2: best surviving original edge from cached top-3
+                auto& cache = ins_cache[new_shelf];
+                if (!cache.computed) {
+                    cache.compute(inst, sol.tour, new_shelf);
+                }
+                for (int t = 0; t < 3; ++t) {
+                    const int e = cache.top[t].edge;
+                    if (e == -1 || e == pos || e == pos + 1) continue;
+                    if (cache.top[t].delta < shelf_ins_delta) {
+                        shelf_ins_delta = cache.top[t].delta;
+                        shelf_ins_pos = (e < pos) ? e : (e - 1);
                     }
+                    break;  // top[] is sorted ascending, so first valid entry is optimal
                 }
             }
 

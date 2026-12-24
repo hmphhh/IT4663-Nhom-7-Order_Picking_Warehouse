@@ -269,6 +269,11 @@ void test_preprocessing_shortcut_and_zero_demand() {
     assert(prep_z.num_removed_shelves == 0);
     assert(prep_z.mandatory_orig.empty());
 
+    // Empty tour must NOT be considered feasible when M > 0, even if all q[i] == 0
+    Solution empty_sol(zero_q.N);
+    assert(!empty_sol.is_feasible(zero_q));
+    assert(!verify_solution(zero_q, empty_sol).valid);
+
     Solution s_two = map_solution_to_original(two_stage_greedy(prep_z.reduced, prep_z.mandatory_reduced),
                                               prep_z, zero_q);
     Solution s_joint = map_solution_to_original(joint_greedy(prep_z.reduced, prep_z.mandatory_reduced),
@@ -281,7 +286,115 @@ void test_preprocessing_shortcut_and_zero_demand() {
     assert(verify_solution(zero_q, s_joint).valid && s_joint.tour == std::vector<int>({2}) && s_joint.cost == 10);
     assert(verify_solution(zero_q, s_ls).valid && s_ls.tour == std::vector<int>({2}) && s_ls.cost == 10);
 
+    // Part C: Asymmetric one-way shortcut shelf MUST NOT be removed.
+    // d(0, 2) + d(2, 1) = 2 + 2 = 4 < d(0, 1) = 100 (forward shortcut only),
+    // while reverse direction d(1, 2) + d(2, 0) = 80 + 80 = 160 >= d(1, 0) = 10.
+    // Shelf 3 has 0 stock and is not a shortcut in either direction -> removed.
+    Instance asym_sc;
+    asym_sc.N = 1;
+    asym_sc.M = 3;
+    asym_sc.Q = {
+        {0, 0, 0, 0},
+        {0, 5, 0, 0},
+    };
+    asym_sc.q = {0, 5};
+    asym_sc.d = {
+        {0, 100, 2, 100},
+        {10, 0, 80, 100},
+        {80, 2, 0, 100},
+        {100, 100, 100, 0},
+    };
+    asym_sc.detect_symmetry();
+    assert(!asym_sc.is_symmetric);
+
+    auto prep_asc = preprocess(asym_sc);
+    assert(prep_asc.feasible);
+    assert(prep_asc.num_removed_shelves == 1);  // Only shelf 3 removed; asymmetric shortcut shelf 2 kept
+    assert(prep_asc.reduced.M == 2);
+    assert(prep_asc.reduced_to_orig == std::vector<int>({0, 1, 2}));
+    assert(prep_asc.mandatory_orig == std::vector<int>({1}));
+
     std::cout << "[PASS] test_preprocessing_shortcut_and_zero_demand\n";
+}
+
+void test_local_search_configs() {
+    // 1. Test first_improvement = false (Best Neighbor) on symmetric & asymmetric instances
+    for (bool sym : {true, false}) {
+        Instance inst = make_random_instance(12, 30, sym, sym ? 777 : 888);
+        auto prep = preprocess(inst);
+        assert(prep.feasible);
+
+        Solution init = joint_greedy(prep.reduced, prep.mandatory_reduced);
+        assert(verify_solution(prep.reduced, init).valid);
+
+        Solution sol_best = init;
+        LocalSearchConfig cfg_best;
+        cfg_best.enable_shelf_moves = true;
+        cfg_best.first_improvement = false;
+        hybrid_local_search(prep.reduced, sol_best, prep.mandatory_reduced, cfg_best);
+        assert(verify_solution(prep.reduced, sol_best).valid);
+        assert(sol_best.cost <= init.cost);
+
+        // 2. Test enable_shelf_moves = false: shelf set MUST remain unchanged, cost must not worsen
+        Solution sol_noshelf = init;
+        LocalSearchConfig cfg_noshelf;
+        cfg_noshelf.enable_shelf_moves = false;
+        cfg_noshelf.first_improvement = false;
+        hybrid_local_search(prep.reduced, sol_noshelf, prep.mandatory_reduced, cfg_noshelf);
+        assert(verify_solution(prep.reduced, sol_noshelf).valid);
+        assert(sol_noshelf.cost <= init.cost);
+
+        std::vector<int> orig_set = init.tour;
+        std::vector<int> after_set = sol_noshelf.tour;
+        std::sort(orig_set.begin(), orig_set.end());
+        std::sort(after_set.begin(), after_set.end());
+        assert(orig_set == after_set);
+    }
+
+    // 3. Crafted instance verifying cached 1-for-1 shelf swap (both first & best improvement)
+    // chooses the optimal best-position insertion (not just in-place).
+    // Tour starts as [1, 2] covering prod 1 (need 4): Q = [0, 2, 2, 2], shelf 3 is right next to depot & shelf 1.
+    Instance swap_inst;
+    swap_inst.N = 1;
+    swap_inst.M = 3;
+    swap_inst.Q = {
+        {0, 0, 0, 0},
+        {0, 2, 2, 2},
+    };
+    swap_inst.q = {0, 4};
+    swap_inst.d = {
+        {0, 10, 50, 2},
+        {10, 0, 50, 3},
+        {50, 50, 0, 50},
+        {2, 3, 50, 0},
+    };
+    swap_inst.detect_symmetry();
+
+    for (bool first_imp : {true, false}) {
+        Solution sol(swap_inst.N);
+        sol.tour = {1, 2};
+        sol.sync(swap_inst);  // 0->1->2->0 = 10+50+50 = 110
+
+        // With shelf moves disabled, cannot swap shelf 2 -> 3 (cost remains 110)
+        Solution sol_no = sol;
+        LocalSearchConfig cfg_no;
+        cfg_no.enable_shelf_moves = false;
+        cfg_no.first_improvement = first_imp;
+        hybrid_local_search(swap_inst, sol_no, {}, cfg_no);
+        assert(verify_solution(swap_inst, sol_no).valid);
+        assert(sol_no.cost == 110);
+
+        // With shelf moves enabled, must swap shelf 2 -> 3 to reach optimal cost 0->3->1->0 = 15
+        Solution sol_yes = sol;
+        LocalSearchConfig cfg_yes;
+        cfg_yes.enable_shelf_moves = true;
+        cfg_yes.first_improvement = first_imp;
+        hybrid_local_search(swap_inst, sol_yes, {}, cfg_yes);
+        assert(verify_solution(swap_inst, sol_yes).valid);
+        assert(sol_yes.cost == 15);
+    }
+
+    std::cout << "[PASS] test_local_search_configs\n";
 }
 
 void test_joint_greedy_non_metric_delta() {
@@ -396,6 +509,7 @@ int main() {
     test_delta_consistency(false);
     test_preprocessing_single_pass();
     test_preprocessing_shortcut_and_zero_demand();
+    test_local_search_configs();
     test_joint_greedy_non_metric_delta();
     test_edge_cases();
     test_large_scale_performance();
