@@ -182,6 +182,33 @@ void ensure_non_empty_tour(const Instance& inst,
   }
 }
 
+void reinsert_mandatory_shelves(const Instance& inst,
+                                Solution& sol,
+                                vector<char>& in_tour,
+                                vector<int>& removed_shelves,
+                                mt19937_64& rng) {
+  shuffle(removed_shelves.begin(), removed_shelves.end(), rng);
+  uniform_real_distribution<double> noise_dist(0.98, 1.02);
+  for (int shelf : removed_shelves) {
+    int best_pos = 0;
+    double best_score = numeric_limits<double>::infinity();
+    long long best_delta = numeric_limits<long long>::max();
+    const int limit = static_cast<int>(sol.tour.size());
+    for (int p = 0; p <= limit; ++p) {
+      long long delta = insertDelta(inst, sol, shelf, p);
+      double score = static_cast<double>(max(1LL, delta)) * noise_dist(rng);
+      if (score < best_score ||
+          (score == best_score && delta < best_delta)) {
+        best_score = score;
+        best_delta = delta;
+        best_pos = p;
+      }
+    }
+    apply_insert(inst, sol, shelf, best_pos);
+    in_tour[shelf] = 1;
+  }
+}
+
 pair<int, long long> cheapest_position(const Instance& inst,
                                        const Solution& sol,
                                        int shelf) {
@@ -534,8 +561,12 @@ AlnsResult solve_alns(const Instance& inst,
     }
 
     int removable = count_removable(current, is_mandatory);
-    if (removable == 0) {
-      break;
+    bool mandatory_only = (removable == 0);
+    if (mandatory_only) {
+      if (current.tour.size() <= 1 ||
+          (inst.is_symmetric && current.tour.size() <= 2)) {
+        break;
+      }
     }
 
     double progress = 1.0;
@@ -555,12 +586,15 @@ AlnsResult solve_alns(const Instance& inst,
 
     ++iter;
 
+    const int pool_sz =
+        mandatory_only ? static_cast<int>(current.tour.size()) : removable;
     const double min_frac = min(1.0, max(0.0, cfg.min_destroy_frac));
     const double max_frac = min(1.0, max(0.0, cfg.max_destroy_frac));
-    int min_q = max(1, static_cast<int>(floor(min_frac * removable)));
-    min_q = min(min_q, removable);
-    int max_q = max(min_q, static_cast<int>(ceil(max_frac * removable)));
-    max_q = min(max_q, removable);
+    int min_floor = mandatory_only ? min(2, pool_sz) : 1;
+    int min_q = max(min_floor, static_cast<int>(floor(min_frac * pool_sz)));
+    min_q = min(min_q, pool_sz);
+    int max_q = max(min_q, static_cast<int>(ceil(max_frac * pool_sz)));
+    max_q = min(max_q, pool_sz);
     uniform_int_distribution<int> q_dist(min_q, max_q);
     int q_rem = q_dist(rng);
 
@@ -572,21 +606,39 @@ AlnsResult solve_alns(const Instance& inst,
     Solution cand = current;
     vector<char> in_tour = build_in_tour(inst, cand);
 
+    vector<char> no_mask;
+    if (mandatory_only) {
+      no_mask.assign(inst.M + 1, 0);
+    }
+    const vector<char>& destroy_mask =
+        mandatory_only ? no_mask : is_mandatory;
+
     if (d_op == 0) {
-      destroy_random(inst, cand, in_tour, is_mandatory, q_rem, rng);
+      destroy_random(inst, cand, in_tour, destroy_mask, q_rem, rng);
     } else if (d_op == 1) {
       destroy_worst_detour(
-          inst, cand, in_tour, is_mandatory, q_rem, cfg.worst_detour_p, rng);
+          inst, cand, in_tour, destroy_mask, q_rem, cfg.worst_detour_p, rng);
     } else {
-      destroy_segment(inst, cand, in_tour, is_mandatory, q_rem, rng);
+      destroy_segment(inst, cand, in_tour, destroy_mask, q_rem, rng);
     }
 
-    if (r_op == 0) {
-      repair_coverage_cheapest(
-          inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
+    if (mandatory_only) {
+      vector<int> removed_shelves;
+      removed_shelves.reserve(q_rem);
+      for (int s : current.tour) {
+        if (!in_tour[s]) {
+          removed_shelves.push_back(s);
+        }
+      }
+      reinsert_mandatory_shelves(inst, cand, in_tour, removed_shelves, rng);
     } else {
-      repair_bottleneck_first(
-          inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
+      if (r_op == 0) {
+        repair_coverage_cheapest(
+            inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
+      } else {
+        repair_bottleneck_first(
+            inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
+      }
     }
 
     if (!cand.tour.empty() && cand.is_feasible(inst)) {

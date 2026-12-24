@@ -357,6 +357,79 @@ void test_zero_demand_instance() {
   assert(res2.best.tour == res.best.tour);
 }
 
+void test_all_mandatory_tour_perturbation() {
+  // Subcase A: 1 mandatory shelf (no alternative permutation exists)
+  {
+    Instance orig;
+    orig.N = 1;
+    orig.M = 1;
+    orig.Q = {
+        {},
+        {0, 5},
+    };
+    orig.d = {
+        {0, 4},
+        {4, 0},
+    };
+    orig.q = {0, 5};
+    orig.detect_symmetry();
+
+    PreprocessResult prep = preprocess(orig);
+    assert(prep.feasible);
+    assert(prep.mandatory_orig.size() == 1);
+
+    AlnsConfig cfg;
+    cfg.time_limit_s = 0.0;
+    cfg.max_iterations = 20;
+    cfg.seed = 42;
+    AlnsResult res = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+    Solution mapped = map_solution_to_original(res.best, prep, orig);
+    VerificationResult vr = verify_solution(orig, mapped);
+    assert(vr.valid);
+    assert(mapped.cost == 8);
+    assert(res.iterations == 0);
+  }
+
+  // Subcase B: 6 all-mandatory shelves on asymmetric distances
+  {
+    Instance orig;
+    orig.N = 6;
+    orig.M = 6;
+    orig.Q.assign(7, vector<int>(7, 0));
+    for (int i = 1; i <= 6; ++i) {
+      orig.Q[i][i] = 1;
+    }
+    orig.q.assign(7, 1);
+    orig.q[0] = 0;
+    orig.d.assign(7, vector<long long>(7, 0));
+    for (int u = 0; u <= 6; ++u) {
+      for (int v = 0; v <= 6; ++v) {
+        if (u != v) {
+          orig.d[u][v] =
+              (u < v) ? (10 + u * 3 + v * 5) : (25 + u * 2 + v * 4);
+        }
+      }
+    }
+    orig.detect_symmetry();
+    assert(!orig.is_symmetric);
+
+    PreprocessResult prep = preprocess(orig);
+    assert(prep.feasible);
+    assert(prep.mandatory_orig.size() == 6);
+
+    AlnsConfig cfg;
+    cfg.time_limit_s = 0.0;
+    cfg.max_iterations = 30;
+    cfg.seed = 42;
+    AlnsResult res = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+    Solution mapped = map_solution_to_original(res.best, prep, orig);
+    assert(res.iterations == 30);
+    assert(verify_solution(orig, mapped).valid);
+    assert(mapped.tour.size() == 6);
+    assert(mapped.cost <= res.initial_cost);
+  }
+}
+
 }
 
 int main() {
@@ -369,6 +442,7 @@ int main() {
   test_infeasible_instance();
   test_repair_candidate_cap_and_m1000_throughput();
   test_zero_demand_instance();
+  test_all_mandatory_tour_perturbation();
   cout << "All ALNS tests passed\n";
   return 0;
 }
