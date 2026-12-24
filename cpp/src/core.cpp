@@ -89,6 +89,10 @@ Instance read_instance(std::istream& in) {
                 throw std::runtime_error("Failed to read Q[" + std::to_string(i) + "][" +
                                          std::to_string(j) + "].");
             }
+            if (inst.Q[i][j] < 0) {
+                throw std::runtime_error("Negative value in Q[" + std::to_string(i) + "][" +
+                                         std::to_string(j) + "].");
+            }
         }
     }
 
@@ -99,6 +103,10 @@ Instance read_instance(std::istream& in) {
                 throw std::runtime_error("Failed to read d[" + std::to_string(u) + "][" +
                                          std::to_string(v) + "].");
             }
+            if (inst.d[u][v] < 0) {
+                throw std::runtime_error("Negative value in d[" + std::to_string(u) + "][" +
+                                         std::to_string(v) + "].");
+            }
         }
     }
 
@@ -106,6 +114,9 @@ Instance read_instance(std::istream& in) {
     for (int i = 1; i <= inst.N; ++i) {
         if (!(in >> inst.q[i])) {
             throw std::runtime_error("Failed to read q[" + std::to_string(i) + "].");
+        }
+        if (inst.q[i] < 0) {
+            throw std::runtime_error("Negative value in q[" + std::to_string(i) + "].");
         }
     }
 

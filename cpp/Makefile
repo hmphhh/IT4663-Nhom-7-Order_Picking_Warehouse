@@ -1,5 +1,6 @@
-CXX      := g++
-CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Iinclude
+CXX       := g++
+CXXFLAGS  := -std=c++17 -O2 -Wall -Wextra -Iinclude
+BUILD_DIR := build
 
 ifeq ($(OS),Windows_NT)
     EXE := .exe
@@ -7,48 +8,70 @@ else
     EXE :=
 endif
 
-CORE_SRCS := src/core.cpp src/preprocess.cpp src/greedy.cpp src/local_search.cpp
-MAIN_SRC  := src/main.cpp
-TEST_SRC  := tests/test_suite.cpp
-
+CORE_SRCS     := src/core.cpp $(wildcard src/preprocess.cpp src/greedy.cpp src/local_search.cpp)
+MAIN_SRC      := src/main.cpp
+TEST_SRC      := tests/test_suite.cpp
 ALNS_SRC      := src/alns.cpp
 ALNS_CLI_SRC  := src/alns_cli.cpp
 ALNS_TEST_SRC := tests/alns_test.cpp
+MOCK_CORE_SRC := tests/mock_core.cpp
 
-TARGETS := warehouse_cli$(EXE) test_suite$(EXE)
+REAL_TARGETS := $(BUILD_DIR)/warehouse_cli$(EXE) $(BUILD_DIR)/test_suite$(EXE)
 ifneq ($(wildcard $(ALNS_SRC)),)
     ifneq ($(wildcard $(ALNS_CLI_SRC)),)
-        TARGETS += alns_cli$(EXE)
+        REAL_TARGETS += $(BUILD_DIR)/alns_cli$(EXE)
     endif
     ifneq ($(wildcard $(ALNS_TEST_SRC)),)
-        TARGETS += alns_test$(EXE)
+        REAL_TARGETS += $(BUILD_DIR)/alns_test$(EXE)
     endif
 endif
 
-.PHONY: all test clean
+.PHONY: all warehouse-cli test-core alns-cli test-alns alns-cli-mock test-alns-mock test clean
 
-all: $(TARGETS)
+all: $(REAL_TARGETS)
 
-warehouse_cli$(EXE): $(CORE_SRCS) $(MAIN_SRC) include/core.hpp
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
+$(BUILD_DIR)/warehouse_cli$(EXE): $(CORE_SRCS) $(MAIN_SRC) include/core.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(CORE_SRCS) $(MAIN_SRC) -o $@
 
-test_suite$(EXE): $(CORE_SRCS) $(TEST_SRC) include/core.hpp
+$(BUILD_DIR)/test_suite$(EXE): $(CORE_SRCS) $(TEST_SRC) include/core.hpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(CORE_SRCS) $(TEST_SRC) -o $@
 
-alns_cli$(EXE): $(CORE_SRCS) $(ALNS_SRC) $(ALNS_CLI_SRC) include/core.hpp include/alns.hpp
-	$(CXX) $(CXXFLAGS) $(CORE_SRCS) $(ALNS_SRC) $(ALNS_CLI_SRC) -o $@
+$(BUILD_DIR)/alns_cli$(EXE): $(ALNS_SRC) $(ALNS_CLI_SRC) $(CORE_SRCS) include/core.hpp include/alns.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(ALNS_SRC) $(ALNS_CLI_SRC) $(CORE_SRCS) -o $@
 
-alns_test$(EXE): $(CORE_SRCS) $(ALNS_SRC) $(ALNS_TEST_SRC) include/core.hpp include/alns.hpp
-	$(CXX) $(CXXFLAGS) $(CORE_SRCS) $(ALNS_SRC) $(ALNS_TEST_SRC) -o $@
+$(BUILD_DIR)/alns_test$(EXE): $(ALNS_SRC) $(ALNS_TEST_SRC) $(CORE_SRCS) include/core.hpp include/alns.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(ALNS_SRC) $(ALNS_TEST_SRC) $(CORE_SRCS) -o $@
 
-test: test_suite$(EXE)
-	./test_suite$(EXE)
+$(BUILD_DIR)/alns_cli_mock$(EXE): $(ALNS_SRC) $(ALNS_CLI_SRC) $(MOCK_CORE_SRC) include/core.hpp include/alns.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(ALNS_SRC) $(ALNS_CLI_SRC) $(MOCK_CORE_SRC) -o $@
+
+$(BUILD_DIR)/alns_test_mock$(EXE): $(ALNS_SRC) $(ALNS_TEST_SRC) $(MOCK_CORE_SRC) include/core.hpp include/alns.hpp | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(ALNS_SRC) $(ALNS_TEST_SRC) $(MOCK_CORE_SRC) -o $@
+
+warehouse-cli: $(BUILD_DIR)/warehouse_cli$(EXE)
+
+test-core: $(BUILD_DIR)/test_suite$(EXE)
+	./$(BUILD_DIR)/test_suite$(EXE)
+
+alns-cli: $(BUILD_DIR)/alns_cli$(EXE)
+
+test-alns: $(BUILD_DIR)/alns_test$(EXE)
+	./$(BUILD_DIR)/alns_test$(EXE)
+
+alns-cli-mock: $(BUILD_DIR)/alns_cli_mock$(EXE)
+
+test-alns-mock: $(BUILD_DIR)/alns_test_mock$(EXE)
+	./$(BUILD_DIR)/alns_test_mock$(EXE)
+
+test: test-core
 ifneq ($(wildcard $(ALNS_SRC)),)
 ifneq ($(wildcard $(ALNS_TEST_SRC)),)
-	$(MAKE) alns_test$(EXE)
-	./alns_test$(EXE)
+	$(MAKE) test-alns
 endif
 endif
 
 clean:
-	rm -f warehouse_cli warehouse_cli.exe test_suite test_suite.exe alns_cli alns_cli.exe alns_test alns_test.exe
+	rm -rf $(BUILD_DIR)

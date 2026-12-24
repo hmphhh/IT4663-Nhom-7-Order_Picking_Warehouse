@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cassert>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -339,6 +342,21 @@ void test_edge_cases() {
     inst.q[1] = 100;
     auto prep_inf = preprocess(inst);
     assert(!prep_inf.feasible);
+
+    // Negative values in Q, d, q must be rejected by read_instance
+    auto expect_throw = [](const std::string& text) {
+        std::istringstream iss(text);
+        bool threw = false;
+        try {
+            (void)read_instance(iss);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        assert(threw);
+    };
+    expect_throw("1 1\n-1\n0 1\n1 0\n1\n");   // negative Q
+    expect_throw("1 1\n5\n0 -2\n2 0\n1\n");   // negative d
+    expect_throw("1 1\n5\n0 2\n2 0\n-3\n");   // negative q
 
     std::cout << "[PASS] test_edge_cases\n";
 }
