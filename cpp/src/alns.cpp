@@ -145,6 +145,163 @@ bool has_deficit(const Instance& inst, const Solution& sol) {
   return false;
 }
 
+struct Deadline {
+  bool active = false;
+  chrono::steady_clock::time_point limit{};
+
+  bool expired() const {
+    return active && chrono::steady_clock::now() >= limit;
+  }
+};
+
+uniform_real_distribution<double> make_noise_dist(double repair_noise) {
+  const double clamped = min(0.99, max(0.0, repair_noise));
+  return uniform_real_distribution<double>(1.0 - clamped, 1.0 + clamped);
+}
+
+bool all_demands_zero(const Instance& inst) {
+  for (int i = 1; i <= inst.N; ++i) {
+    if (inst.q[i] > 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void ensure_non_empty_tour(const Instance& inst,
+                           Solution& sol,
+                           vector<char>& in_tour,
+                           double repair_noise,
+                           mt19937_64& rng) {
+  if (!sol.tour.empty() || inst.M <= 0) {
+    return;
+  }
+  auto noise_dist = make_noise_dist(repair_noise);
+  int best_j = -1;
+  double best_score = numeric_limits<double>::infinity();
+  long long best_delta = numeric_limits<long long>::max();
+  for (int j = 1; j <= inst.M; ++j) {
+    long long delta = insertDelta(inst, sol, j, 0);
+    double score = static_cast<double>(max(1LL, delta)) * noise_dist(rng);
+    if (score < best_score ||
+        (score == best_score &&
+         (delta < best_delta || (delta == best_delta && j < best_j)))) {
+      best_score = score;
+      best_delta = delta;
+      best_j = j;
+    }
+  }
+  if (best_j != -1) {
+    apply_insert(inst, sol, best_j, 0);
+    in_tour[best_j] = 1;
+  }
+}
+
+bool reinsert_mandatory_shelves(const Instance& inst,
+                                Solution& sol,
+                                vector<char>& in_tour,
+                                vector<int>& removed_shelves,
+                                double repair_noise,
+                                const Deadline& deadline,
+                                mt19937_64& rng) {
+  shuffle(removed_shelves.begin(), removed_shelves.end(), rng);
+  auto noise_dist = make_noise_dist(repair_noise);
+  for (int shelf : removed_shelves) {
+    if (deadline.expired()) {
+      return false;
+    }
+    int best_pos = 0;
+    double best_score = numeric_limits<double>::infinity();
+    long long best_delta = numeric_limits<long long>::max();
+    const int limit = static_cast<int>(sol.tour.size());
+    for (int p = 0; p <= limit; ++p) {
+      long long delta = insertDelta(inst, sol, shelf, p);
+      double score = static_cast<double>(max(1LL, delta)) * noise_dist(rng);
+      if (score < best_score ||
+          (score == best_score && delta < best_delta)) {
+        best_score = score;
+        best_delta = delta;
+        best_pos = p;
+      }
+    }
+    apply_insert(inst, sol, shelf, best_pos);
+    in_tour[shelf] = 1;
+  }
+  return true;
+}
+
+// Greedily insert unused shelves whose insertion strictly lowers tour cost
+// (insertDelta < 0), exploiting non-metric shortcut shelves kept by preprocess.
+// On metric/Euclidean instances, the first scan finds no negative delta and exits
+// in one O((M - K) * K) pass. Returns true if at least one shelf was inserted.
+bool insert_shortcut_shelves(const Instance& inst,
+                             Solution& sol,
+                             vector<char>& in_tour,
+                             const Deadline& deadline) {
+  bool any_inserted = false;
+  vector<int> edge_u;
+  vector<int> edge_v;
+  vector<long long> edge_d;
+
+  while (static_cast<int>(sol.tour.size()) < inst.M) {
+    if (deadline.expired()) {
+      break;
+    }
+    const int k = static_cast<int>(sol.tour.size());
+    if (k == 0) {
+      break;
+    }
+    edge_u.resize(k + 1);
+    edge_v.resize(k + 1);
+    edge_d.resize(k + 1);
+    for (int p = 0; p <= k; ++p) {
+      const int u = (p == 0) ? 0 : sol.tour[p - 1];
+      const int v = (p == k) ? 0 : sol.tour[p];
+      edge_u[p] = u;
+      edge_v[p] = v;
+      edge_d[p] = inst.d[u][v];
+    }
+
+    int best_w = -1;
+    int best_pos = -1;
+    long long best_delta = 0;
+    for (int w = 1; w <= inst.M; ++w) {
+      if (in_tour[w]) {
+        continue;
+      }
+      const auto& dw = inst.d[w];
+      if (inst.is_symmetric) {
+        for (int p = 0; p <= k; ++p) {
+          const long long delta = dw[edge_u[p]] + dw[edge_v[p]] - edge_d[p];
+          if (delta < best_delta) {
+            best_delta = delta;
+            best_w = w;
+            best_pos = p;
+          }
+        }
+      } else {
+        for (int p = 0; p <= k; ++p) {
+          const long long delta =
+              inst.d[edge_u[p]][w] + dw[edge_v[p]] - edge_d[p];
+          if (delta < best_delta) {
+            best_delta = delta;
+            best_w = w;
+            best_pos = p;
+          }
+        }
+      }
+    }
+
+    if (best_w == -1) {
+      break;
+    }
+    apply_insert(inst, sol, best_w, best_pos);
+    in_tour[best_w] = 1;
+    any_inserted = true;
+  }
+  return any_inserted;
+}
+
 pair<int, long long> cheapest_position(const Instance& inst,
                                        const Solution& sol,
                                        int shelf) {
@@ -237,16 +394,23 @@ void cap_candidates(const Instance& inst,
   pool.swap(kept);
 }
 
-void repair_coverage_cheapest(const Instance& inst,
+bool repair_coverage_cheapest(const Instance& inst,
                               Solution& sol,
                               vector<char>& in_tour,
                               const vector<double>& supply,
                               int max_candidates,
+                              double repair_noise,
+                              const Deadline& deadline,
+                              RepairInsertionCache& cache,
                               mt19937_64& rng) {
-  uniform_real_distribution<double> noise_dist(0.98, 1.02);
+  auto noise_dist = make_noise_dist(repair_noise);
+  cache.reset(inst.M);
   vector<pair<double, int>> pool;
   pool.reserve(inst.M);
   while (has_deficit(inst, sol)) {
+    if (deadline.expired()) {
+      return false;
+    }
     pool.clear();
     for (int j = 1; j <= inst.M; ++j) {
       if (in_tour[j]) {
@@ -274,7 +438,7 @@ void repair_coverage_cheapest(const Instance& inst,
     int best_pos = 0;
     double best_score = numeric_limits<double>::infinity();
     for (const auto& [wcov, j] : pool) {
-      auto [pos, delta] = cheapest_position(inst, sol, j);
+      auto [pos, delta] = cache.query(inst, sol, j);
       double cost_term = static_cast<double>(max(1LL, delta));
       double score = (cost_term / wcov) * noise_dist(rng);
       if (score < best_score) {
@@ -288,16 +452,23 @@ void repair_coverage_cheapest(const Instance& inst,
     }
     apply_insert(inst, sol, best_j, best_pos);
     in_tour[best_j] = 1;
+    cache.on_insert(inst, sol, best_pos);
   }
+  ensure_non_empty_tour(inst, sol, in_tour, repair_noise, rng);
+  return true;
 }
 
-void repair_bottleneck_first(const Instance& inst,
+bool repair_bottleneck_first(const Instance& inst,
                              Solution& sol,
                              vector<char>& in_tour,
                              const vector<double>& supply,
                              int max_candidates,
+                             double repair_noise,
+                             const Deadline& deadline,
+                             RepairInsertionCache& cache,
                              mt19937_64& rng) {
-  uniform_real_distribution<double> noise_dist(0.98, 1.02);
+  auto noise_dist = make_noise_dist(repair_noise);
+  cache.reset(inst.M);
   vector<long long> avail(inst.N + 1, 0);
   for (int i = 1; i <= inst.N; ++i) {
     for (int j = 1; j <= inst.M; ++j) {
@@ -309,6 +480,9 @@ void repair_bottleneck_first(const Instance& inst,
   vector<pair<double, int>> pool;
   pool.reserve(inst.M);
   while (has_deficit(inst, sol)) {
+    if (deadline.expired()) {
+      return false;
+    }
     int bottleneck = -1;
     double worst_ratio = -1.0;
     for (int i = 1; i <= inst.N; ++i) {
@@ -353,7 +527,7 @@ void repair_bottleneck_first(const Instance& inst,
     int best_pos = 0;
     double best_score = numeric_limits<double>::infinity();
     for (const auto& [wcov, j] : pool) {
-      auto [pos, delta] = cheapest_position(inst, sol, j);
+      auto [pos, delta] = cache.query(inst, sol, j);
       double cost_term = static_cast<double>(max(1LL, delta));
       double score = (cost_term / wcov) * noise_dist(rng);
       if (score < best_score) {
@@ -367,10 +541,13 @@ void repair_bottleneck_first(const Instance& inst,
     }
     apply_insert(inst, sol, best_j, best_pos);
     in_tour[best_j] = 1;
+    cache.on_insert(inst, sol, best_pos);
     for (int i = 1; i <= inst.N; ++i) {
       avail[i] -= inst.Q[i][best_j];
     }
   }
+  ensure_non_empty_tour(inst, sol, in_tour, repair_noise, rng);
+  return true;
 }
 
 template <size_t K>
@@ -406,6 +583,123 @@ void update_weights(array<double, K>& weights,
 
 }
 
+RepairInsertionCache::RepairInsertionCache(int num_shelves) {
+  reset(num_shelves);
+}
+
+void RepairInsertionCache::reset(int num_shelves) {
+  const int sz = max(0, num_shelves) + 1;
+  if (static_cast<int>(best_pos.size()) < sz ||
+      static_cast<int>(best_delta.size()) < sz) {
+    best_pos.assign(sz, -1);
+    best_delta.assign(sz, 0);
+  } else {
+    fill(best_pos.begin(), best_pos.end(), -1);
+  }
+}
+
+pair<int, long long> RepairInsertionCache::query(const Instance& inst,
+                                                 const Solution& sol,
+                                                 int shelf) {
+  if (shelf < 1 || shelf > inst.M) {
+    return cheapest_position(inst, sol, shelf);
+  }
+  if (static_cast<int>(best_pos.size()) <= inst.M ||
+      static_cast<int>(best_delta.size()) <= inst.M) {
+    reset(inst.M);
+  }
+  if (best_pos[shelf] < 0) {
+    auto [p, d] = cheapest_position(inst, sol, shelf);
+    best_pos[shelf] = p;
+    best_delta[shelf] = d;
+  }
+  return {best_pos[shelf], best_delta[shelf]};
+}
+
+void RepairInsertionCache::on_insert(const Instance& inst,
+                                     const Solution& sol,
+                                     int ins_pos) {
+  if (inst.M <= 0) {
+    reset(0);
+    return;
+  }
+  const int k_new = static_cast<int>(sol.tour.size());
+  if (static_cast<int>(best_pos.size()) <= inst.M ||
+      static_cast<int>(best_delta.size()) <= inst.M) {
+    reset(inst.M);
+    return;
+  }
+  if (ins_pos < 0 || ins_pos >= k_new) {
+    fill(best_pos.begin(), best_pos.end(), -1);
+    return;
+  }
+  const int inserted = sol.tour[ins_pos];
+  const int p1 = ins_pos;
+  const int p2 = ins_pos + 1;
+  const int u1 = (ins_pos == 0) ? 0 : sol.tour[ins_pos - 1];
+  const int v1 = inserted;
+  const int u2 = inserted;
+  const int v2 = (p2 == k_new) ? 0 : sol.tour[p2];
+  const long long base1 = inst.d[u1][v1];
+  const long long base2 = inst.d[u2][v2];
+  const auto& du1 = inst.d[u1];
+  const auto& du2 = inst.d[u2];
+
+  if (inst.is_symmetric) {
+    const auto& dv1 = inst.d[v1];
+    const auto& dv2 = inst.d[v2];
+    for (int j = 1; j <= inst.M; ++j) {
+      int& bp = best_pos[j];
+      if (bp < 0) {
+        continue;
+      }
+      if (j == inserted || bp == ins_pos) {
+        bp = -1;
+        continue;
+      }
+      if (bp > ins_pos) {
+        ++bp;
+      }
+      long long& bd = best_delta[j];
+      const long long d1 = du1[j] + dv1[j] - base1;
+      if (d1 < bd || (d1 == bd && p1 < bp)) {
+        bd = d1;
+        bp = p1;
+      }
+      const long long d2 = du2[j] + dv2[j] - base2;
+      if (d2 < bd || (d2 == bd && p2 < bp)) {
+        bd = d2;
+        bp = p2;
+      }
+    }
+  } else {
+    for (int j = 1; j <= inst.M; ++j) {
+      int& bp = best_pos[j];
+      if (bp < 0) {
+        continue;
+      }
+      if (j == inserted || bp == ins_pos) {
+        bp = -1;
+        continue;
+      }
+      if (bp > ins_pos) {
+        ++bp;
+      }
+      long long& bd = best_delta[j];
+      const long long d1 = du1[j] + inst.d[j][v1] - base1;
+      if (d1 < bd || (d1 == bd && p1 < bp)) {
+        bd = d1;
+        bp = p1;
+      }
+      const long long d2 = du2[j] + inst.d[j][v2] - base2;
+      if (d2 < bd || (d2 == bd && p2 < bp)) {
+        bd = d2;
+        bp = p2;
+      }
+    }
+  }
+}
+
 AlnsResult solve_alns(const Instance& inst,
                       const AlnsConfig& cfg,
                       const vector<int>& mandatory) {
@@ -419,6 +713,7 @@ AlnsResult solve_alns(const Instance& inst,
     }
   }
   vector<char> is_mandatory = build_mandatory_mask(inst, mandatory);
+  RepairInsertionCache repair_cache(inst.M);
 
   LocalSearchConfig ls_cfg;
   ls_cfg.enable_shelf_moves = cfg.enable_shelf_moves;
@@ -431,10 +726,22 @@ AlnsResult solve_alns(const Instance& inst,
   };
 
   Solution current = joint_greedy(inst, mandatory);
-  if (!current.is_feasible(inst)) {
+  if (current.tour.empty() || !current.is_feasible(inst)) {
     current = two_stage_greedy(inst, mandatory);
   }
-  if (!current.is_feasible(inst)) {
+  if (current.tour.empty() && inst.M > 0 && all_demands_zero(inst)) {
+    int best_j = 1;
+    long long best_delta = insertDelta(inst, current, 1, 0);
+    for (int j = 2; j <= inst.M; ++j) {
+      long long delta = insertDelta(inst, current, j, 0);
+      if (delta < best_delta) {
+        best_delta = delta;
+        best_j = j;
+      }
+    }
+    apply_insert(inst, current, best_j, 0);
+  }
+  if (current.tour.empty() || !current.is_feasible(inst)) {
     AlnsResult result;
     result.best = current;
     result.initial_cost = current.cost;
@@ -442,7 +749,27 @@ AlnsResult solve_alns(const Instance& inst,
     result.elapsed_s = elapsed_now();
     return result;
   }
-  hybrid_local_search(inst, current, mandatory, ls_cfg);
+  const bool iter_only = (cfg.max_iterations > 0 && cfg.time_limit_s <= 0.0);
+  const bool both_limits = (cfg.max_iterations > 0 && cfg.time_limit_s > 0.0);
+  Deadline deadline;
+  if (!iter_only) {
+    deadline.active = true;
+    const double clamped_s = min(1e9, max(0.0, cfg.time_limit_s));
+    deadline.limit =
+        t_start + chrono::duration_cast<chrono::steady_clock::duration>(
+                      chrono::duration<double>(clamped_s));
+  }
+
+  if (!deadline.expired()) {
+    hybrid_local_search(inst, current, mandatory, ls_cfg);
+  }
+  if (cfg.enable_shelf_moves && !deadline.expired()) {
+    vector<char> init_in_tour = build_in_tour(inst, current);
+    if (insert_shortcut_shelves(inst, current, init_in_tour, deadline) &&
+        !deadline.expired()) {
+      hybrid_local_search(inst, current, mandatory, ls_cfg);
+    }
+  }
 
   Solution best = current;
   AlnsResult result;
@@ -463,9 +790,6 @@ AlnsResult solve_alns(const Instance& inst,
   double Tmin = min(T0, max(1e-6, cfg.min_temp_ratio * scale_c));
   uniform_real_distribution<double> u01(0.0, 1.0);
 
-  const bool iter_only = (cfg.max_iterations > 0 && cfg.time_limit_s <= 0.0);
-  const bool both_limits = (cfg.max_iterations > 0 && cfg.time_limit_s > 0.0);
-
   int iter = 0;
   while (true) {
     if (iter_only) {
@@ -483,8 +807,12 @@ AlnsResult solve_alns(const Instance& inst,
     }
 
     int removable = count_removable(current, is_mandatory);
-    if (removable == 0) {
-      break;
+    bool mandatory_only = (removable == 0);
+    if (mandatory_only) {
+      if (current.tour.size() <= 1 ||
+          (inst.is_symmetric && current.tour.size() <= 2)) {
+        break;
+      }
     }
 
     double progress = 1.0;
@@ -504,12 +832,15 @@ AlnsResult solve_alns(const Instance& inst,
 
     ++iter;
 
+    const int pool_sz =
+        mandatory_only ? static_cast<int>(current.tour.size()) : removable;
     const double min_frac = min(1.0, max(0.0, cfg.min_destroy_frac));
     const double max_frac = min(1.0, max(0.0, cfg.max_destroy_frac));
-    int min_q = max(1, static_cast<int>(floor(min_frac * removable)));
-    min_q = min(min_q, removable);
-    int max_q = max(min_q, static_cast<int>(ceil(max_frac * removable)));
-    max_q = min(max_q, removable);
+    int min_floor = mandatory_only ? min(2, pool_sz) : 1;
+    int min_q = max(min_floor, static_cast<int>(floor(min_frac * pool_sz)));
+    min_q = min(min_q, pool_sz);
+    int max_q = max(min_q, static_cast<int>(ceil(max_frac * pool_sz)));
+    max_q = min(max_q, pool_sz);
     uniform_int_distribution<int> q_dist(min_q, max_q);
     int q_rem = q_dist(rng);
 
@@ -521,25 +852,65 @@ AlnsResult solve_alns(const Instance& inst,
     Solution cand = current;
     vector<char> in_tour = build_in_tour(inst, cand);
 
+    vector<char> no_mask;
+    if (mandatory_only) {
+      no_mask.assign(inst.M + 1, 0);
+    }
+    const vector<char>& destroy_mask =
+        mandatory_only ? no_mask : is_mandatory;
+
     if (d_op == 0) {
-      destroy_random(inst, cand, in_tour, is_mandatory, q_rem, rng);
+      destroy_random(inst, cand, in_tour, destroy_mask, q_rem, rng);
     } else if (d_op == 1) {
       destroy_worst_detour(
-          inst, cand, in_tour, is_mandatory, q_rem, cfg.worst_detour_p, rng);
+          inst, cand, in_tour, destroy_mask, q_rem, cfg.worst_detour_p, rng);
     } else {
-      destroy_segment(inst, cand, in_tour, is_mandatory, q_rem, rng);
+      destroy_segment(inst, cand, in_tour, destroy_mask, q_rem, rng);
     }
 
-    if (r_op == 0) {
-      repair_coverage_cheapest(
-          inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
+    bool repaired = true;
+    if (mandatory_only) {
+      vector<int> removed_shelves;
+      removed_shelves.reserve(q_rem);
+      for (int s : current.tour) {
+        if (!in_tour[s]) {
+          removed_shelves.push_back(s);
+        }
+      }
+      repaired = reinsert_mandatory_shelves(
+          inst, cand, in_tour, removed_shelves, cfg.repair_noise, deadline,
+          rng);
     } else {
-      repair_bottleneck_first(
-          inst, cand, in_tour, supply, cfg.max_repair_candidates, rng);
+      if (r_op == 0) {
+        repaired = repair_coverage_cheapest(
+            inst, cand, in_tour, supply, cfg.max_repair_candidates,
+            cfg.repair_noise, deadline, repair_cache, rng);
+      } else {
+        repaired = repair_bottleneck_first(
+            inst, cand, in_tour, supply, cfg.max_repair_candidates,
+            cfg.repair_noise, deadline, repair_cache, rng);
+      }
+    }
+    if (!repaired) {
+      break;
     }
 
-    if (cand.is_feasible(inst)) {
+    if (!cand.tour.empty() && cand.is_feasible(inst)) {
+      if (cfg.enable_shelf_moves) {
+        insert_shortcut_shelves(inst, cand, in_tour, deadline);
+      }
+      if (deadline.expired()) {
+        if (cand.cost < best.cost) {
+          best = cand;
+          result.log.push_back({elapsed_now(), iter, best.cost});
+        }
+        break;
+      }
       hybrid_local_search(inst, cand, mandatory, ls_cfg);
+      if (cfg.enable_shelf_moves && !deadline.expired()) {
+        vector<char> post_in_tour = build_in_tour(inst, cand);
+        insert_shortcut_shelves(inst, cand, post_in_tour, deadline);
+      }
       long long delta = cand.cost - current.cost;
       if (cand.cost < best.cost) {
         best = cand;

@@ -24,6 +24,7 @@ from experiments.common import (
     summarize_by_scenario,
     summarize_per_instance,
 )
+from experiments.run_tuning import config_to_cli_args
 
 
 def _require_bin() -> None:
@@ -82,9 +83,10 @@ def test_run_tuning_parallel_and_resume(tmp_path: Path) -> None:
     _require_bin()
     inst, csv_p, grid_p = tmp_path / "inst_sparse.txt", tmp_path / "tuning.csv", tmp_path / "grid.json"
     inst.write_text(_make_instance(seed=7, scenario="sparse"), encoding="utf-8")
+    assert config_to_cli_args({"ls_max_iters": 5, "repair_noise": 0.25}) == ["--ls-max-iters", "5", "--repair-noise", "0.25"]
     grid_p.write_text(json.dumps([
         {"name": "cfg_a", "init_temp_ratio": 0.05, "max_repair_candidates": 0},
-        {"name": "cfg_b", "init_temp_ratio": 0.10, "max_repair_candidates": 4},
+        {"name": "cfg_b", "init_temp_ratio": 0.10, "max_repair_candidates": 4, "ls_max_iters": 5, "repair_noise": 0.25},
     ]), encoding="utf-8")
 
     args = [str(inst), "--alns-bin", str(ALNS_BIN), "--csv", str(csv_p), "--grid", str(grid_p),

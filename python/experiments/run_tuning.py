@@ -32,6 +32,8 @@ PARAM_FLAG_MAP: dict[str, str] = {
     "reaction_factor": "--reaction-factor",
     "worst_detour_p": "--worst-detour-p",
     "max_repair_candidates": "--max-repair-candidates",
+    "ls_max_iters": "--ls-max-iters",
+    "repair_noise": "--repair-noise",
 }
 
 

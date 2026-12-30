@@ -1,65 +1,95 @@
-# C++ ALNS Module & CLI (`cpp/`)
+# C++17 Heuristic, Local Search & ALNS Module (`cpp/`)
 
-Hướng dẫn biên dịch, chạy kiểm thử và thực nghiệm cho **Part D (Coverage-Aware ALNS)**.
+Thư mục này chứa toàn bộ mã nguồn C++17 của nhóm:
+- **Part C (Nguyễn Quý Duy):** Thư viện lõi (`core.hpp`, `core.cpp`), tiền xử lý (`preprocess.cpp`), Two-Stage Greedy & Joint Single-Stage Greedy (`greedy.cpp`), Hybrid Local Search (`local_search.cpp`), Demo CLI (`main.cpp`) và unit tests (`tests/test_suite.cpp`).
+- **Part D (Nguyễn Hoàng Gia):** Coverage-Aware ALNS (`alns.hpp`, `alns.cpp`), ALNS CLI (`alns_cli.cpp`) và unit tests (`tests/alns_test.cpp`).
 
-## 1. Các target `make -C cpp`
+Tất cả file thực thi được xuất vào thư mục `cpp/build/` (đã nằm trong `.gitignore`).
 
-| Target | Mô tả |
-|---|---|
-| `make -C cpp test-alns-mock` | Biên dịch và chạy C++ unit tests (`cpp/build/alns_test_mock`) với stub tạm. |
-| `make -C cpp alns-cli-mock` | Biên dịch CLI (`cpp/build/alns_cli_mock`) với stub tạm. |
-| `make -C cpp test-alns` | Biên dịch và chạy C++ unit tests liên kết `cpp/src/core.cpp` (Part C). |
-| `make -C cpp alns-cli` | Biên dịch CLI (`cpp/build/alns_cli`) liên kết `cpp/src/core.cpp` (Part C). |
+---
+
+## 1. Biên dịch và kiểm thử
+
+### Dùng `make` (Linux / macOS / MSYS2 / Git Bash)
+
+| Target (`make -C cpp ...`) | Mô tả |
+| :--- | :--- |
+| `make -C cpp` (hoặc `all`) | Biên dịch tất cả binary bản thật vào `cpp/build/` (`warehouse_cli`, `test_suite`, và `alns_cli`, `alns_test` khi có `src/alns.cpp`). |
+| `make -C cpp warehouse-cli` | Biên dịch Demo CLI của Part C (`cpp/build/warehouse_cli`). |
+| `make -C cpp test-core` | Biên dịch và chạy bộ kiểm thử Part C (`cpp/build/test_suite`). |
+| `make -C cpp alns-cli` | Biên dịch ALNS CLI (`cpp/build/alns_cli`) liên kết lõi thật của Part C. |
+| `make -C cpp test-alns` | Biên dịch và chạy bộ kiểm thử ALNS (`cpp/build/alns_test`) liên kết lõi thật của Part C. |
+| `make -C cpp alns-cli-mock` / `test-alns-mock` | Biên dịch/chạy ALNS với stub tạm (`tests/mock_core.cpp`, nếu có). |
+| `make -C cpp test` | Chạy toàn bộ unit tests (`test-core` và `test-alns` nếu có). |
 | `make -C cpp clean` | Xóa thư mục `cpp/build/`. |
 
-> **Lưu ý:** `cpp/tests/mock_core.cpp` chỉ là stub tạm để phát triển và kiểm thử độc lập Part D cho đến khi `cpp/src/core.cpp` (Part C) được merge vào nhánh chính.
-
-## 2. Các cờ chính của `alns_cli`
-
-```bash
-./cpp/build/alns_cli_mock <input_path> [options]
+### Dùng Windows PowerShell
+```powershell
+cd cpp
+.\build.ps1
+.\build\test_suite.exe
+.\build\alns_test.exe   # nếu có Part D
 ```
 
-| Cờ | Mặc định | Ý nghĩa |
-|---|---|---|
+---
+
+## 2. Sử dụng `warehouse_cli` (Part C — Greedy & Hybrid Local Search)
+
+```powershell
+# So sánh cả 3 thuật toán ở chế độ chi tiết
+.\build\warehouse_cli.exe --input ..\data\sample_slide.txt --method all --verbose
+
+# Chạy từng thuật toán và ghi kết quả vào file CSV chuẩn 12 cột
+.\build\warehouse_cli.exe --input ..\data\sample_slide.txt --method two_stage --csv ..\results\part_c.csv --scenario dense
+.\build\warehouse_cli.exe --input ..\data\sample_slide.txt --method joint --csv ..\results\part_c.csv --scenario dense
+.\build\warehouse_cli.exe --input ..\data\sample_slide.txt --method hybrid_ls --output out.txt
+
+# Xuất metadata tiền xử lý để đối chiếu với python -m preprocess
+.\build\warehouse_cli.exe --input ..\data\sample_slide.txt --dump-prep prep_meta.txt --verbose
+```
+
+| Cờ chính | Mặc định | Ý nghĩa |
+| :--- | :--- | :--- |
+| `--input <file>` | `stdin` | File dữ liệu đầu vào. |
+| `--output <file>` (alias `--out`) | `stdout` | File xuất nghiệm 2 dòng chuẩn đề bài. |
+| `--method <two_stage\|joint\|hybrid_ls\|all>` | `hybrid_ls` | Chọn thuật toán (cũng nhận `two-stage`, `hybrid-ls`). |
+| `--no-preprocess` | tắt | Bỏ qua bước tiền xử lý (vẫn kiểm tra đủ hàng $\sum_j Q[i][j] \ge q[i]$). |
+| `--no-shelf-moves` | tắt | Tắt `Drop-Redundant` & `1-for-1 Shelf Swap` trong Hybrid LS. |
+| `--best-improvement` | tắt | Dùng Best Neighbor thay cho First Neighbor trong Hybrid LS. |
+| `--dump-prep <file>` | — | Xuất ánh xạ kệ & danh sách kệ bắt buộc. |
+| `--csv <path>` | — | Append kết quả vào CSV chuẩn 12 cột (tự ghi header, RFC-4180 quote, `seed` rỗng). |
+| `--instance-name <s>` (alias `--instance`) | tên file | Tên instance ghi vào CSV. |
+| `--scenario <s>` | `unknown` | Nhãn kịch bản ghi vào CSV. |
+
+**Mã thoát thống nhất (khớp `alns_cli`):** `0` (hợp lệ), `1` (lỗi tham số/file/runtime), `2` (nghiệm không hợp lệ), `3` (`INFEASIBLE`).
+
+---
+
+## 3. Sử dụng `alns_cli` & Thực nghiệm Python (Part D — Coverage-Aware ALNS)
+
+```bash
+./cpp/build/alns_cli <input_path> [options]
+```
+
+| Cờ chính | Mặc định | Ý nghĩa |
+| :--- | :--- | :--- |
 | `--method <alns\|two_stage\|joint>` | `alns` | Chọn thuật toán giải. |
 | `--time <sec>` | `5.0` | Giới hạn thời gian (giây). `--time 0` yêu cầu `--max-iters > 0`. |
-| `--max-iters <i>` | `0` | Số vòng lặp tối đa. Nếu đặt mà không truyền `--time`, tự chuyển sang chế độ tất định (`time_limit_s = 0`). |
+| `--max-iters <i>` | `0` | Số vòng lặp tối đa (nếu không truyền `--time` thì chạy chế độ tất định). |
 | `--seed <u64>` | `42` | Hạt giống RNG (chỉ dùng cho `alns`). |
-| `--no-shelf-moves` | tắt | Tắt Drop-Redundant & 1-for-1 Shelf Swap (ablation). |
-| `--no-preprocess` | tắt | Bỏ qua bước tiền xử lý (ablation; vẫn kiểm tra `sum_j Q[i][j] >= q[i]`). |
-| `--max-repair-candidates <i>` | `0` | `0`: xét mọi kệ; `> 0`: giữ hợp của top-C theo `wcov` và top-C kệ gần tour/depot nhất. |
-| `--csv <path>` | — | Append kết quả vào CSV chuẩn 12 cột (tự quote RFC-4180). |
-| `--log <csv>` | — | Xuất log hội tụ (`time_s,iteration,best_cost`). |
+| `--no-shelf-moves` / `--no-preprocess` | tắt | Cờ phục vụ Ablation Study. |
+| `--repair-noise <r>` | `0.30` | Biên độ nhiễu nhân $U(1-r, 1+r)$ cho bước repair ($r \in [0, 0.99]$). |
+| `--max-repair-candidates <i>` | `0` | Giới hạn số ứng viên trong bước repair (`0`: xét mọi kệ). |
+| `--ls-max-iters <i>` | `10000` | Giới hạn số vòng lặp `hybrid_local_search` mỗi lần gọi. |
+| `--csv <path>` / `--log <csv>` | — | Append CSV chuẩn 12 cột / xuất log hội tụ (`time_s,iteration,best_cost`). |
 
-Mã thoát: `0` (hợp lệ), `1` (lỗi tham số/runtime), `2` (nghiệm không hợp lệ), `3` (`INFEASIBLE`).
-
-## 3. Chạy thực nghiệm & kiểm thử Python
-
-Cài dependencies cho scripts thực nghiệm:
-
+Chạy script tuning, ablation, vẽ biểu đồ và pytest (từ thư mục gốc repo, khi nhánh `part-d-alns` đã merge):
 ```bash
 pip install -r python/experiments/requirements.txt
-```
 
-Chạy tuning, ablation, vẽ biểu đồ (từ thư mục gốc repo):
-
-```bash
-# Parameter tuning
-PYTHONPATH=python python3 -m experiments.run_tuning data/inst_*.txt \
-  --alns-bin cpp/build/alns_cli_mock --csv results/tuning.csv --seeds 1,2,3 --time-limit 5 --jobs 1
-
-# 5-config ablation + log hội tụ + bảng Markdown
 PYTHONPATH=python python3 -m experiments.run_ablation data/inst_*.txt \
-  --alns-bin cpp/build/alns_cli_mock --csv results/ablation.csv --seeds 1..10 \
+  --alns-bin cpp/build/alns_cli --csv results/ablation.csv --seeds 1..10 \
   --time-limit 60 --jobs 1 --conv-dir results/conv --summary-out results/ablation_summary.md
 
-# Vẽ Chart 2 (hội tụ) và Chart 3 (ablation)
-PYTHONPATH=python python3 -m experiments.plot_alns_results convergence \
-  results/conv/inst_seed*.csv --out results/fig_conv.png --table-out results/tbl_conv.md
-PYTHONPATH=python python3 -m experiments.plot_alns_results ablation \
-  --csv results/ablation.csv --out results/fig_ablation.png --metric rel_gap_pct
-
-# Unit & integration tests
 pytest python/tests/ -v
 ```
