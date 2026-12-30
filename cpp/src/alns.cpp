@@ -54,16 +54,10 @@ int count_removable(const Solution& sol, const vector<char>& is_mandatory) {
 void destroy_random(const Instance& inst,
                     Solution& sol,
                     vector<char>& in_tour,
-                    const vector<char>& is_mandatory,
                     int count,
                     mt19937_64& rng) {
-  vector<int> removable;
-  removable.reserve(sol.tour.size());
-  for (int i = 0; i < static_cast<int>(sol.tour.size()); ++i) {
-    if (!is_mandatory[sol.tour[i]]) {
-      removable.push_back(i);
-    }
-  }
+  vector<int> removable(sol.tour.size());
+  iota(removable.begin(), removable.end(), 0);
   shuffle(removable.begin(), removable.end(), rng);
   int to_remove = min(count, static_cast<int>(removable.size()));
   vector<int> chosen(removable.begin(), removable.begin() + to_remove);
@@ -78,7 +72,6 @@ void destroy_random(const Instance& inst,
 void destroy_worst_detour(const Instance& inst,
                           Solution& sol,
                           vector<char>& in_tour,
-                          const vector<char>& is_mandatory,
                           int count,
                           double p_exp,
                           mt19937_64& rng) {
@@ -88,10 +81,8 @@ void destroy_worst_detour(const Instance& inst,
     vector<pair<long long, int>> cands;
     cands.reserve(sol.tour.size());
     for (int pos = 0; pos < static_cast<int>(sol.tour.size()); ++pos) {
-      if (!is_mandatory[sol.tour[pos]]) {
-        long long saving = -removeDelta(inst, sol, pos);
-        cands.emplace_back(saving, pos);
-      }
+      long long saving = -removeDelta(inst, sol, pos);
+      cands.emplace_back(saving, pos);
     }
     if (cands.empty()) {
       break;
@@ -112,7 +103,6 @@ void destroy_worst_detour(const Instance& inst,
 void destroy_segment(const Instance& inst,
                      Solution& sol,
                      vector<char>& in_tour,
-                     const vector<char>& is_mandatory,
                      int count,
                      mt19937_64& rng) {
   int k = static_cast<int>(sol.tour.size());
@@ -123,10 +113,7 @@ void destroy_segment(const Instance& inst,
   int start = start_dist(rng);
   vector<int> chosen;
   for (int off = 0; off < k && static_cast<int>(chosen.size()) < count; ++off) {
-    int pos = (start + off) % k;
-    if (!is_mandatory[sol.tour[pos]]) {
-      chosen.push_back(pos);
-    }
+    chosen.push_back((start + off) % k);
   }
   sort(chosen.rbegin(), chosen.rend());
   for (int pos : chosen) {
@@ -197,16 +184,27 @@ void ensure_non_empty_tour(const Instance& inst,
   }
 }
 
-bool reinsert_mandatory_shelves(const Instance& inst,
+// Repair restores every shelf that coverage requires. Shelves the caller marks
+// mandatory without coverage requiring them are put back here.
+bool reinsert_missing_mandatory(const Instance& inst,
                                 Solution& sol,
                                 vector<char>& in_tour,
-                                vector<int>& removed_shelves,
+                                const vector<char>& is_mandatory,
                                 double repair_noise,
                                 const Deadline& deadline,
                                 mt19937_64& rng) {
-  shuffle(removed_shelves.begin(), removed_shelves.end(), rng);
+  vector<int> missing;
+  for (int j = 1; j <= inst.M; ++j) {
+    if (is_mandatory[j] && !in_tour[j]) {
+      missing.push_back(j);
+    }
+  }
+  if (missing.empty()) {
+    return true;
+  }
+  shuffle(missing.begin(), missing.end(), rng);
   auto noise_dist = make_noise_dist(repair_noise);
-  for (int shelf : removed_shelves) {
+  for (int shelf : missing) {
     if (deadline.expired()) {
       return false;
     }
@@ -806,13 +804,11 @@ AlnsResult solve_alns(const Instance& inst,
       }
     }
 
-    int removable = count_removable(current, is_mandatory);
-    bool mandatory_only = (removable == 0);
-    if (mandatory_only) {
-      if (current.tour.size() <= 1 ||
-          (inst.is_symmetric && current.tour.size() <= 2)) {
-        break;
-      }
+    const int pool_sz = static_cast<int>(current.tour.size());
+    const bool all_mandatory = (count_removable(current, is_mandatory) == 0);
+    if (all_mandatory &&
+        (pool_sz <= 1 || (inst.is_symmetric && pool_sz <= 2))) {
+      break;  // no other visiting order exists
     }
 
     double progress = 1.0;
@@ -832,11 +828,9 @@ AlnsResult solve_alns(const Instance& inst,
 
     ++iter;
 
-    const int pool_sz =
-        mandatory_only ? static_cast<int>(current.tour.size()) : removable;
     const double min_frac = min(1.0, max(0.0, cfg.min_destroy_frac));
     const double max_frac = min(1.0, max(0.0, cfg.max_destroy_frac));
-    int min_floor = mandatory_only ? min(2, pool_sz) : 1;
+    int min_floor = all_mandatory ? min(2, pool_sz) : 1;
     int min_q = max(min_floor, static_cast<int>(floor(min_frac * pool_sz)));
     min_q = min(min_q, pool_sz);
     int max_q = max(min_q, static_cast<int>(ceil(max_frac * pool_sz)));
@@ -852,45 +846,29 @@ AlnsResult solve_alns(const Instance& inst,
     Solution cand = current;
     vector<char> in_tour = build_in_tour(inst, cand);
 
-    vector<char> no_mask;
-    if (mandatory_only) {
-      no_mask.assign(inst.M + 1, 0);
-    }
-    const vector<char>& destroy_mask =
-        mandatory_only ? no_mask : is_mandatory;
-
+    // Mandatory shelves are removable too: pinning them would freeze their
+    // visiting order in whatever local optimum the initial solution reached.
     if (d_op == 0) {
-      destroy_random(inst, cand, in_tour, destroy_mask, q_rem, rng);
+      destroy_random(inst, cand, in_tour, q_rem, rng);
     } else if (d_op == 1) {
-      destroy_worst_detour(
-          inst, cand, in_tour, destroy_mask, q_rem, cfg.worst_detour_p, rng);
+      destroy_worst_detour(inst, cand, in_tour, q_rem, cfg.worst_detour_p, rng);
     } else {
-      destroy_segment(inst, cand, in_tour, destroy_mask, q_rem, rng);
+      destroy_segment(inst, cand, in_tour, q_rem, rng);
     }
 
     bool repaired = true;
-    if (mandatory_only) {
-      vector<int> removed_shelves;
-      removed_shelves.reserve(q_rem);
-      for (int s : current.tour) {
-        if (!in_tour[s]) {
-          removed_shelves.push_back(s);
-        }
-      }
-      repaired = reinsert_mandatory_shelves(
-          inst, cand, in_tour, removed_shelves, cfg.repair_noise, deadline,
-          rng);
+    if (r_op == 0) {
+      repaired = repair_coverage_cheapest(
+          inst, cand, in_tour, supply, cfg.max_repair_candidates,
+          cfg.repair_noise, deadline, repair_cache, rng);
     } else {
-      if (r_op == 0) {
-        repaired = repair_coverage_cheapest(
-            inst, cand, in_tour, supply, cfg.max_repair_candidates,
-            cfg.repair_noise, deadline, repair_cache, rng);
-      } else {
-        repaired = repair_bottleneck_first(
-            inst, cand, in_tour, supply, cfg.max_repair_candidates,
-            cfg.repair_noise, deadline, repair_cache, rng);
-      }
+      repaired = repair_bottleneck_first(
+          inst, cand, in_tour, supply, cfg.max_repair_candidates,
+          cfg.repair_noise, deadline, repair_cache, rng);
     }
+    repaired = repaired &&
+               reinsert_missing_mandatory(inst, cand, in_tour, is_mandatory,
+                                          cfg.repair_noise, deadline, rng);
     if (!repaired) {
       break;
     }

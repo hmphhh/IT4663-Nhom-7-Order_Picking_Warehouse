@@ -1,5 +1,6 @@
 #include "alns.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
@@ -541,6 +542,69 @@ void test_all_mandatory_tour_perturbation() {
   }
 }
 
+void test_mandatory_shelves_are_reordered() {
+  // Regression: Destroy used to skip mandatory shelves, so their visiting order
+  // froze in a local optimum (cost 125 for every seed). Brute-force optimum: 97.
+  Instance inst;
+  inst.N = 6;
+  inst.M = 6;
+  inst.Q = {
+      {0, 0, 0, 0, 0, 0, 0},
+      {0, 0, 0, 0, 0, 0, 0},
+      {0, 0, 0, 0, 3, 0, 0},
+      {0, 0, 0, 0, 0, 1, 0},
+      {0, 0, 6, 2, 0, 0, 0},
+      {0, 8, 1, 2, 0, 7, 0},
+      {0, 7, 0, 6, 0, 0, 4},
+  };
+  inst.q = {0, 0, 1, 1, 2, 4, 4};
+  inst.d = {
+      {0, 25, 10, 27, 93, 64, 47},
+      {1, 0, 26, 59, 47, 67, 14},
+      {31, 90, 0, 46, 54, 83, 69},
+      {18, 41, 35, 0, 100, 96, 72},
+      {39, 86, 95, 6, 0, 100, 6},
+      {1, 28, 30, 34, 37, 0, 89},
+      {23, 40, 43, 96, 49, 26, 0},
+  };
+  inst.detect_symmetry();
+  PreprocessResult prep = preprocess(inst);
+  assert(prep.feasible);
+  assert(!prep.mandatory_reduced.empty());
+  assert(static_cast<int>(prep.mandatory_reduced.size()) < prep.reduced.M);
+
+  AlnsConfig cfg;
+  cfg.time_limit_s = 0.0;
+  cfg.max_iterations = 2000;
+  for (uint64_t seed = 1; seed <= 3; ++seed) {
+    cfg.seed = seed;
+    AlnsResult res = solve_alns(prep.reduced, cfg, prep.mandatory_reduced);
+    Solution orig = map_solution_to_original(res.best, prep, inst);
+    assert(verify_solution(inst, orig).valid);
+    assert(orig.cost == 97);
+  }
+
+  // Shelves the caller marks mandatory must stay in the tour even when they are
+  // not needed for coverage, so Repair alone would not bring them back.
+  Instance sample = make_official_sample();
+  vector<int> forced;
+  for (int j = 1; j <= sample.M; ++j) {
+    forced.push_back(j);
+  }
+  cfg.max_iterations = 300;
+  AlnsResult all = solve_alns(sample, cfg, forced);
+  assert(verify_solution(sample, all.best).valid);
+  assert(static_cast<int>(all.best.tour.size()) == sample.M);
+
+  const AlnsResult free_res = solve_alns(sample, cfg);
+  for (int j = 1; j <= sample.M; ++j) {
+    AlnsResult one = solve_alns(sample, cfg, {j});
+    assert(verify_solution(sample, one.best).valid);
+    assert(count(one.best.tour.begin(), one.best.tour.end(), j) == 1);
+    assert(one.best.cost >= free_res.best.cost);
+  }
+}
+
 void test_repair_insertion_cache_exact_parity() {
   auto brute_cheapest = [](const Instance& inst, const Solution& sol, int shelf) {
     int best_p = 0;
@@ -668,6 +732,7 @@ int main() {
   test_repair_candidate_cap_and_m1000_throughput();
   test_zero_demand_instance();
   test_all_mandatory_tour_perturbation();
+  test_mandatory_shelves_are_reordered();
   test_repair_insertion_cache_exact_parity();
   cout << "All ALNS tests passed\n";
   return 0;
